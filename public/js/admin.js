@@ -208,6 +208,7 @@
       $('#poStandbyBtn').style.background = standby.enabled ? '#d97706' : '';
       $('#poStandbyBtn').style.borderColor = standby.enabled ? '#fbbf24' : '';
     }
+    syncStandbyInlineUi(standby);
 
     $('#poSyncLabel').textContent = st.is_enabled ? 'ON' : 'OFF';
     $('#poToggleSync').classList.toggle('active', !!st.is_enabled);
@@ -254,7 +255,7 @@
                 <td><code>${esc(it.media_type)}</code></td>
                 <td class="po-time-mono">${fmtSec(it.duration_sec)}</td>
                 <td>
-                  <div class="btn-row">
+                  <div class="btn-row" style="flex-wrap:nowrap;gap:4px;">
                     <button type="button" class="po-mini-btn" data-po-jump="${it.id}" title="Putar Sekarang">▶</button>
                     <button type="button" class="po-mini-btn" data-po-edit="${it.id}" title="Edit Klip">✎</button>
                     <button type="button" class="po-mini-btn" data-po-insert="${it.id}" title="Sisipkan File / Siaran Terkini tepat di bawah baris ini" style="background:#0f766e;color:#fff;border-color:#0f766e;">+</button>
@@ -460,82 +461,79 @@
     xhr.send(fd);
   }
 
-  function openStandbyPhotoModal() {
-    const sb = state.playoutStandby || {
-      enabled: false,
-      image_url: '/images/studio-live.jpg',
-      title: 'STANDBY — SIARAN SEGERA DIMULAI',
-      subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku'
-    };
+  let sbInlineUserClosed = false;
 
-    openCrudModal(
-      '🖼 Menu Standby Foto — Saat Gambar Siaran Belum Siap',
-      `
-      <div style="margin-bottom:12px;border-radius:10px;overflow:hidden;border:1px solid #cbd5e1;aspect-ratio:16/9;background:#0f172a;position:relative;">
-        <img id="sbPreviewImg" src="${esc(sb.image_url)}" alt="Preview Standby" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.src='/images/studio-live.jpg';" />
-        <div style="position:absolute;top:10px;left:10px;background:#d97706;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;">PREVIEW STANDBY FOTO</div>
-      </div>
-      <div class="form-group">
-        <label>Upload Foto Standby atau Tempel URL Foto</label>
-        <div class="upload-inline">
-          <input type="text" name="image_url" id="sbImageUrl" value="${esc(sb.image_url)}" required />
-          <label class="btn-outline btn-upload">Upload Foto<input type="file" accept="image/*" hidden data-upload-target="#sbImageUrl" /></label>
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-          <button type="button" class="po-mini-btn" data-sb-preset="/images/studio-live.jpg">Studio Utama</button>
-          <button type="button" class="po-mini-btn" data-sb-preset="/images/news-banda.jpg">Banda Neira</button>
-          <button type="button" class="po-mini-btn" data-sb-preset="/images/news-pantai-liang.jpg">Pantai Liang</button>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Judul Tampilan Standby</label>
-        <input type="text" name="title" value="${esc(sb.title)}" required />
-      </div>
-      <div class="form-group">
-        <label>Keterangan Singkat</label>
-        <input type="text" name="subtitle" value="${esc(sb.subtitle)}" />
-      </div>
-      <label class="switch-label" style="margin:8px 0 12px;padding:10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;color:#92400e;font-weight:700;">
-        <input type="checkbox" name="enabled" id="sbEnabledChk" ${sb.enabled ? 'checked' : ''} />
-        <span>Aktifkan Mode Standby Foto sekarang (tampil di Halaman Utama, Live TV /live, &amp; Playout Out)</span>
-      </label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="submit" class="btn-primary">💾 Simpan &amp; Terapkan Standby Foto</button>
-      </div>
-    `,
-      async (fd) => {
-        const payload = {
-          enabled: $('#sbEnabledChk')?.checked || false,
-          image_url: fd.get('image_url') || '/images/studio-live.jpg',
-          title: fd.get('title') || 'STANDBY — SIARAN SEGERA DIMULAI',
-          subtitle: fd.get('subtitle') || 'TV Maluku Online'
-        };
-        const updated = await api('/api/admin/playout/standby', { method: 'PUT', body: JSON.stringify(payload) });
-        renderPlayout(updated);
-        showToast(payload.enabled ? 'Mode Standby Foto AKTIF di layar Website & Live TV!' : 'Mode Standby Foto dimatikan — kembali ke siaran normal.');
-        closeCrudModal();
+  function syncStandbyInlineUi(sb) {
+    if (!sb) return;
+    const panel = $('#poStandbyInlinePanel');
+    const img = $('#poSbInlineImg');
+    const badge = $('#poSbInlineBadge');
+    const titleEl = $('#poSbInlineTitle');
+    const urlEl = $('#poSbInlineUrl');
+    const toggleBtn = $('#poSbInlineToggleBtn');
+
+    // Keep panel visible automatically whenever Standby is active (unless user explicitly closed it)
+    if (panel && sb.enabled && !sbInlineUserClosed) {
+      panel.hidden = false;
+    }
+    if (img && document.activeElement !== urlEl) {
+      const wantSrc = sb.image_url || '/images/studio-live.jpg';
+      if (!img.src.endsWith(wantSrc)) img.src = wantSrc;
+    }
+    if (urlEl && document.activeElement !== urlEl) {
+      urlEl.value = sb.image_url || '/images/studio-live.jpg';
+    }
+    if (titleEl && document.activeElement !== titleEl) {
+      titleEl.value = sb.title || 'STANDBY — SIARAN SEGERA DIMULAI';
+    }
+    if (badge) {
+      badge.textContent = sb.enabled ? '● STANDBY ON AIR' : 'STANDBY OFF';
+      badge.classList.toggle('live', !!sb.enabled);
+    }
+    if (toggleBtn) {
+      if (sb.enabled) {
+        toggleBtn.textContent = '🟢 Matikan Standby (Kembali ke Siaran)';
+        toggleBtn.style.background = '#16a34a';
+        toggleBtn.style.borderColor = '#16a34a';
+      } else {
+        toggleBtn.textContent = '🟡 Aktifkan Standby Foto Sekarang';
+        toggleBtn.style.background = '#d97706';
+        toggleBtn.style.borderColor = '#d97706';
       }
-    );
+    }
+  }
 
-    const imgInput = $('#sbImageUrl');
-    const syncPreview = () => {
-      const p = $('#sbPreviewImg');
-      if (p && imgInput && imgInput.value.trim()) p.src = imgInput.value.trim();
-    };
-    imgInput?.addEventListener('input', syncPreview);
-    imgInput?.addEventListener('change', syncPreview);
-    // Also refresh preview after image upload sets #sbImageUrl value
-    const obsTimer = setInterval(() => {
-      if ($('#crudModal')?.hidden) { clearInterval(obsTimer); return; }
-      const p = $('#sbPreviewImg');
-      if (p && imgInput && imgInput.value && !p.src.endsWith(imgInput.value)) p.src = imgInput.value;
-    }, 500);
-    $$('[data-sb-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (imgInput) imgInput.value = btn.dataset.sbPreset;
-        syncPreview();
+  async function saveStandbyInline(forceEnabled = null) {
+    const cur = state.playoutStandby || { enabled: false };
+    const enabled = forceEnabled !== null ? !!forceEnabled : !!cur.enabled;
+    const image_url = ($('#poSbInlineUrl')?.value || '/images/studio-live.jpg').trim();
+    const title = ($('#poSbInlineTitle')?.value || 'STANDBY — SIARAN SEGERA DIMULAI').trim();
+    try {
+      const updated = await api('/api/admin/playout/standby', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled, image_url, title, subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku' })
       });
-    });
+      renderPlayout(updated);
+      showToast(
+        forceEnabled === true
+          ? 'Mode Standby Foto AKTIF di Halaman Utama & TV Digital (/live)!'
+          : forceEnabled === false
+          ? 'Mode Standby Foto dimatikan — kembali ke siaran langsung.'
+          : 'Foto & judul Standby berhasil disimpan!'
+      );
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function openStandbyPhotoModal() {
+    const panel = $('#poStandbyInlinePanel');
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    sbInlineUserClosed = panel.hidden;
+    if (!panel.hidden && state.playoutStandby) {
+      syncStandbyInlineUi(state.playoutStandby);
+    }
   }
 
   function openPlayoutInsertModal(afterItemId) {
@@ -2274,6 +2272,66 @@
   $('#poToggleAutoLive')?.addEventListener('click', () => sendPlayoutControl('toggle_auto_live'));
   $('#poLiveTerkiniBtn')?.addEventListener('click', openLiveTerkiniModal);
   $('#poStandbyBtn')?.addEventListener('click', openStandbyPhotoModal);
+
+  // Inline Standby Photo Panel bindings (zero modal popup — stays inside Playout for live monitoring!)
+  $('#poSbInlineClose')?.addEventListener('click', () => {
+    const p = $('#poStandbyInlinePanel');
+    if (p) p.hidden = true;
+    sbInlineUserClosed = true;
+  });
+  $('#poSbInlineToggleBtn')?.addEventListener('click', () => {
+    const currentlyOn = !!(state.playoutStandby && state.playoutStandby.enabled);
+    saveStandbyInline(!currentlyOn);
+  });
+  $('#poSbInlineSaveBtn')?.addEventListener('click', () => saveStandbyInline(null));
+  $('#poSbInlineUrl')?.addEventListener('input', (e) => {
+    const img = $('#poSbInlineImg');
+    if (img && e.target.value.trim()) img.src = e.target.value.trim();
+  });
+  $('#poSbInlineFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const url = await uploadImageFile(file);
+      if ($('#poSbInlineUrl')) $('#poSbInlineUrl').value = url;
+      if ($('#poSbInlineImg')) $('#poSbInlineImg').src = url;
+      await saveStandbyInline(null);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+    e.target.value = '';
+  });
+  $$('[data-sb-inline-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = btn.dataset.sbInlinePreset;
+      if ($('#poSbInlineUrl')) $('#poSbInlineUrl').value = url;
+      if ($('#poSbInlineImg')) $('#poSbInlineImg').src = url;
+    });
+  });
+  $('#poSbInlineAddCh1Btn')?.addEventListener('click', async () => {
+    const title = ($('#poSbInlineTitle')?.value || 'STANDBY — SIARAN SEGERA DIMULAI').trim();
+    const thumb = ($('#poSbInlineUrl')?.value || '/images/studio-live.jpg').trim();
+    try {
+      await api('/api/admin/playout/items', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          filename: 'STANDBY_FOTO_STUDIO.jpg',
+          category: 'Standby Foto',
+          media_type: 'studio',
+          media_url: '',
+          thumbnail_url: thumb,
+          duration_sec: 60,
+          play_now: false,
+          save_to_library: true
+        })
+      });
+      showToast('Foto Standby berhasil dimasukkan ke Rundown Channel 1!');
+      loadPlayout();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   $('#crudModalClose').addEventListener('click', closeCrudModal);
   $('#crudModal').addEventListener('click', (e) => {

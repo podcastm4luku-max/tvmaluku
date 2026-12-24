@@ -223,6 +223,35 @@
               </div>
             </div>
 
+            <!-- Panel Inline Standby Foto (langsung di dalam Playout agar mudah monitoring tanpa popup) -->
+            <div id="poStandbyInlinePanel" class="po-camera-box" hidden style="margin:10px 16px 0;border-left-color:#d97706;background:#fffbeb;">
+              <div class="po-camera-preview">
+                <img id="poSbInlineImg" src="/images/studio-live.jpg" alt="Preview Standby Foto" />
+                <span class="po-cam-badge" id="poSbInlineBadge">STANDBY OFF</span>
+              </div>
+              <div class="po-camera-controls">
+                <div class="po-camera-title-row">
+                  <strong>🖼 Mode Standby Foto — Tampil di Layar Saat Gambar Siaran Belum Siap</strong>
+                  <button type="button" class="po-mini-btn" id="poSbInlineClose" title="Sembunyikan panel">✕ Tutup Panel</button>
+                </div>
+                <div class="po-camera-inputs">
+                  <input type="text" id="poSbInlineTitle" value="STANDBY — SIARAN SEGERA DIMULAI" placeholder="Judul Tampilan Standby" />
+                  <div class="upload-inline" style="flex:1;min-width:220px;">
+                    <input type="text" id="poSbInlineUrl" value="/images/studio-live.jpg" placeholder="URL Foto Standby atau klik Upload" />
+                    <label class="btn-outline btn-upload" style="padding:5px 9px;font-size:11.5px;">Upload Foto<input type="file" id="poSbInlineFile" accept="image/*" hidden /></label>
+                  </div>
+                </div>
+                <div class="btn-row" style="flex-wrap:wrap;gap:6px;">
+                  <button type="button" class="btn-primary btn-sm" id="poSbInlineToggleBtn" style="background:#d97706;border-color:#d97706;">🟡 Aktifkan Standby Foto Sekarang</button>
+                  <button type="button" class="btn-outline btn-sm" id="poSbInlineSaveBtn">💾 Simpan Foto</button>
+                  <button type="button" class="btn-outline btn-sm" id="poSbInlineAddCh1Btn">⬆ Masukkan Foto ke Rundown Ch 1</button>
+                  <button type="button" class="po-mini-btn" data-sb-inline-preset="/images/studio-live.jpg">Studio</button>
+                  <button type="button" class="po-mini-btn" data-sb-inline-preset="/images/news-banda.jpg">Banda</button>
+                  <button type="button" class="po-mini-btn" data-sb-inline-preset="/images/news-pantai-liang.jpg">Pantai Liang</button>
+                </div>
+              </div>
+            </div>
+
             <!-- Rundown / Playlist Table -->
             <div class="playout-rundown-wrap">
               <table class="playout-table">
@@ -234,7 +263,7 @@
                     <th>Mengajukan (File / Program)</th>
                     <th style="width:84px;">Tipe</th>
                     <th style="width:78px;">Durasi</th>
-                    <th style="width:188px;">Kontrol</th>
+                    <th style="width:218px;">Kontrol</th>
                   </tr>
                 </thead>
                 <tbody id="poRundownBody"></tbody>
