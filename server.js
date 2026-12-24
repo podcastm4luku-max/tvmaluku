@@ -328,8 +328,13 @@ app.use((req, res, next) => {
     return res.status(403).json({ error: 'Permintaan diblokir oleh WAF (XSS terdeteksi).' });
   }
 
-  // Basic API flood protection (skip high-frequency camera frame/analytics endpoints; higher allowance for logged-in admins)
-  if (rawUrl.startsWith('/api/') && !rawUrl.startsWith('/api/camera/frame') && !rawUrl.startsWith('/api/webrtc/')) {
+  // Basic API flood protection (skip high-frequency camera frame/snapshot/webrtc endpoints; higher allowance for logged-in admins)
+  if (
+    rawUrl.startsWith('/api/') &&
+    !rawUrl.startsWith('/api/camera/frame') &&
+    !rawUrl.startsWith('/api/camera/snapshot') &&
+    !rawUrl.startsWith('/api/webrtc/')
+  ) {
     const now = Date.now();
     const hasAdminCookie = (req.headers.cookie || '').includes('tv_maluku_session=');
     const rateLimit = hasAdminCookie ? 1200 : 260;
@@ -2023,16 +2028,146 @@ function broadcastCameraFrame(ch, buf, seq = 0) {
   }
 }
 
+// Shared cross-worker WebRTC signaling & live frame cache (works on cPanel LiteSpeed + multi-worker Passenger!)
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS webrtc_broadcasters (
+      cam_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT 'Kamera HP Reporter',
+      resolution TEXT NOT NULL DEFAULT '720p HD',
+      fps INTEGER NOT NULL DEFAULT 30,
+      db_media_id INTEGER,
+      updated_at_ms INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS webrtc_signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cam_id TEXT NOT NULL,
+      target_role TEXT NOT NULL,
+      target_id TEXT NOT NULL DEFAULT '',
+      sender_id TEXT NOT NULL DEFAULT '',
+      msg_type TEXT NOT NULL,
+      payload TEXT NOT NULL DEFAULT '{}',
+      created_at_ms INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_webrtc_sig_lookup ON webrtc_signals (cam_id, target_role, target_id, id);
+  `);
+} catch (err) {
+  console.warn('WebRTC signaling table init warning:', err.message);
+}
+
+const SHARED_FRAME_DIR = path.join(os.tmpdir(), 'tv-maluku-live-frames');
+try { fs.mkdirSync(SHARED_FRAME_DIR, { recursive: true }); } catch {}
+
+function getSharedFramePath(camId) {
+  const safe = (slugify(camId) || 'main').slice(0, 40);
+  return path.join(SHARED_FRAME_DIR, `cam-${safe}.jpg`);
+}
+
+function saveSharedCamFrame(camId, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 150) return;
+  try {
+    const tmp = `${getSharedFramePath(camId)}.tmp`;
+    const dst = getSharedFramePath(camId);
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, dst);
+  } catch {}
+}
+
+function readSharedCamFrame(camId, maxAgeMs = 25000) {
+  try {
+    const dst = getSharedFramePath(camId);
+    if (fs.existsSync(dst)) {
+      const st = fs.statSync(dst);
+      if (Date.now() - st.mtimeMs < maxAgeMs && st.size > 150) {
+        return fs.readFileSync(dst);
+      }
+    }
+    // If requesting 'main', fallback to most recently updated live camera frame across workers
+    if ((slugify(camId) || 'main') === 'main' && fs.existsSync(SHARED_FRAME_DIR)) {
+      let newestPath = null;
+      let newestMtime = 0;
+      for (const f of fs.readdirSync(SHARED_FRAME_DIR)) {
+        if (!f.endsWith('.jpg')) continue;
+        const p = path.join(SHARED_FRAME_DIR, f);
+        try {
+          const st = fs.statSync(p);
+          if (Date.now() - st.mtimeMs < maxAgeMs && st.size > 150 && st.mtimeMs > newestMtime) {
+            newestMtime = st.mtimeMs;
+            newestPath = p;
+          }
+        } catch {}
+      }
+      if (newestPath) return fs.readFileSync(newestPath);
+    }
+  } catch {}
+  return null;
+}
+
+function upsertWebRtcBroadcasterDb(camId, label, resolution, fps, dbMediaId) {
+  try {
+    db.prepare(`
+      INSERT INTO webrtc_broadcasters (cam_id, label, resolution, fps, db_media_id, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(cam_id) DO UPDATE SET
+        label = excluded.label,
+        resolution = excluded.resolution,
+        fps = excluded.fps,
+        db_media_id = COALESCE(excluded.db_media_id, webrtc_broadcasters.db_media_id),
+        updated_at_ms = excluded.updated_at_ms
+    `).run(camId, label || 'Kamera HP Reporter', resolution || '720p HD', Number(fps) || 30, dbMediaId || null, Date.now());
+  } catch {}
+}
+
+function removeWebRtcBroadcasterDb(camId) {
+  try {
+    db.prepare('DELETE FROM webrtc_broadcasters WHERE cam_id = ?').run(camId);
+  } catch {}
+}
+
+function getFreshDbBroadcasters(maxAgeMs = 25000) {
+  try {
+    const cutoff = Date.now() - maxAgeMs;
+    return db.prepare('SELECT * FROM webrtc_broadcasters WHERE updated_at_ms >= ? ORDER BY updated_at_ms DESC').all(cutoff);
+  } catch {
+    return [];
+  }
+}
+
+function pushWebRtcSignal(camId, targetRole, targetId, senderId, msgType, payloadObj = {}) {
+  try {
+    const now = Date.now();
+    // Prune stale signals > 60s old
+    db.prepare('DELETE FROM webrtc_signals WHERE created_at_ms < ?').run(now - 60000);
+    db.prepare(`
+      INSERT INTO webrtc_signals (cam_id, target_role, target_id, sender_id, msg_type, payload, created_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(camId, targetRole, targetId || '', senderId || '', msgType, JSON.stringify(payloadObj || {}), now);
+  } catch {}
+}
+
 function getActiveCameraSummary() {
   const now = Date.now();
-  const list = [];
+  const byId = new Map();
+
+  // Merge fresh cross-worker broadcasters from SQLite first
+  for (const row of getFreshDbBroadcasters(25000)) {
+    const ch = getOrCreateCamChannel(row.cam_id);
+    ch.label = row.label || ch.label;
+    ch.resolution = row.resolution || ch.resolution;
+    ch.fps = row.fps || 30;
+    ch.dbMediaId = row.db_media_id || ch.dbMediaId;
+    ch.lastHeartbeatAt = Math.max(ch.lastHeartbeatAt, row.updated_at_ms);
+    ch.isBroadcasterOnline = true;
+    ch.mode = 'webrtc';
+  }
+
   for (const ch of cameraChannels.values()) {
-    const webrtcLive = ch.isBroadcasterOnline && (now - ch.lastHeartbeatAt) < 35000;
+    const webrtcLive = ch.isBroadcasterOnline && (now - ch.lastHeartbeatAt) < 30000;
     const mjpegLive = ch.lastFrameAt > 0 && (now - ch.lastFrameAt) < 15000;
     const live = webrtcLive || mjpegLive;
     if (live || ch.id === 'main') {
       const mode = webrtcLive ? 'webrtc' : 'mjpeg';
-      list.push({
+      byId.set(ch.id, {
         id: ch.id,
         live,
         mode,
@@ -2048,25 +2183,166 @@ function getActiveCameraSummary() {
       });
     }
   }
+  const list = Array.from(byId.values());
   const active = list.find((c) => c.live && c.mode === 'webrtc') || list.find((c) => c.live) || list[0];
   return { active, list };
 }
 
 // ============================================================
-// WEBRTC 30FPS HD SIGNALING ENDPOINTS (SSE + JSON)
+// WEBRTC 30FPS HD SIGNALING ENDPOINTS (HTTP POLLING + SSE COMPAT)
 // ============================================================
+
+function resolveActiveCamIdForViewer(requestedCamId) {
+  const reqId = slugify(requestedCamId || 'main') || 'main';
+  const fresh = getFreshDbBroadcasters(25000);
+  const directDb = fresh.find((r) => r.cam_id === reqId);
+  if (directDb) return directDb.cam_id;
+  const directMem = cameraChannels.get(reqId);
+  if (directMem && directMem.isBroadcasterOnline && (Date.now() - directMem.lastHeartbeatAt) < 30000) return directMem.id;
+  if (fresh.length > 0) return fresh[0].cam_id;
+  for (const ch of cameraChannels.values()) {
+    if (ch.isBroadcasterOnline && (Date.now() - ch.lastHeartbeatAt) < 30000) return ch.id;
+  }
+  return reqId;
+}
 
 // Helper: resolve which broadcaster channel should serve a viewer (if viewer asks for 'main', auto-route to any live broadcaster!)
 function resolveBroadcasterForViewer(requestedCamId) {
-  const direct = getOrCreateCamChannel(requestedCamId || 'main');
-  if (direct.isBroadcasterOnline && direct.broadcasterSse) return direct;
-  if (direct.id === 'main') {
-    for (const ch of cameraChannels.values()) {
-      if (ch.isBroadcasterOnline && ch.broadcasterSse) return ch;
+  const resolvedId = resolveActiveCamIdForViewer(requestedCamId);
+  return getOrCreateCamChannel(resolvedId);
+}
+
+// 0A. Hosting-Proof HTTP Join (replaces LiteSpeed-buffered SSE!)
+app.post('/api/webrtc/join', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const body = req.body || {};
+  const role = String(body.role || req.query.role || 'viewer');
+  const rawCam = body.cam || req.query.cam || 'main';
+  const camId = slugify(rawCam) || 'main';
+  const viewerId = String(body.viewerId || req.query.viewerId || '').trim();
+
+  if (role === 'broadcaster') {
+    if (!isCameraAuthorized(req)) {
+      return res.status(401).json({ error: 'PIN Studio tidak valid.' });
+    }
+    const ch = getOrCreateCamChannel(camId);
+    ch.mode = 'webrtc';
+    ch.isBroadcasterOnline = true;
+    ch.lastHeartbeatAt = Date.now();
+    if (body.label) ch.label = String(body.label).slice(0, 70);
+    if (body.res) ch.resolution = String(body.res).slice(0, 24);
+    ch.fps = parseInt(body.fps, 10) || 30;
+    const dbMediaId = ensureCameraRegisteredInPlayoutDb(ch);
+    upsertWebRtcBroadcasterDb(ch.id, ch.label, ch.resolution, ch.fps, dbMediaId);
+
+    // Auto-Masuk Live Terkini: automatically cut reporter's/vMix live broadcast into Channel 1 ON AIR -> Homepage & /live!
+    if (isAutoLiveTerkiniEnabled() && body.autoCut !== false) {
+      cutInLiveTerkiniItem({
+        title: ch.label,
+        media_type: 'camera',
+        media_url: `webrtc://${ch.id}`,
+        thumbnail_url: ch.id === 'main' ? '/api/camera/snapshot.jpg' : `/api/camera/snapshot.jpg?cam=${encodeURIComponent(ch.id)}`,
+        duration_sec: 3600,
+        media_id: dbMediaId
+      });
+    }
+
+    const lastRow = db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM webrtc_signals').get();
+    return res.json({
+      ok: true,
+      cam: ch.id,
+      dbMediaId,
+      label: ch.label,
+      lastId: Number(lastRow?.maxId || 0)
+    });
+  }
+
+  // Viewer join
+  if (!viewerId) return res.status(400).json({ error: 'viewerId wajib diisi.' });
+  const targetCamId = resolveActiveCamIdForViewer(camId);
+  const fresh = getFreshDbBroadcasters(25000);
+  const bcRow = fresh.find((r) => r.cam_id === targetCamId);
+  const bcCh = getOrCreateCamChannel(targetCamId);
+  const isLive = Boolean(bcRow) || (bcCh.isBroadcasterOnline && (Date.now() - bcCh.lastHeartbeatAt) < 30000);
+
+  const lastRow = db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM webrtc_signals').get();
+  if (isLive) {
+    pushWebRtcSignal(targetCamId, 'broadcaster', '', viewerId, 'viewer_join', { viewerId });
+    if (bcCh.broadcasterSse) {
+      sendSseEvent(bcCh.broadcasterSse, { type: 'viewer_join', viewerId });
     }
   }
-  return direct;
-}
+  return res.json({
+    ok: true,
+    cam: targetCamId,
+    live: isLive,
+    label: (bcRow && bcRow.label) || bcCh.label,
+    snapshotUrl: targetCamId === 'main' ? '/api/camera/snapshot.jpg' : `/api/camera/snapshot.jpg?cam=${encodeURIComponent(targetCamId)}`,
+    lastId: Number(lastRow?.maxId || 0)
+  });
+});
+
+// 0B. Hosting-Proof HTTP Signal Polling (never buffered by LiteSpeed, works across Passenger workers!)
+app.get('/api/webrtc/poll', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const role = String(req.query.role || 'viewer');
+  const camId = slugify(req.query.cam || 'main') || 'main';
+  const viewerId = String(req.query.viewerId || '').trim();
+  const since = Math.max(0, parseInt(req.query.since, 10) || 0);
+
+  if (role === 'broadcaster') {
+    if (!isCameraAuthorized(req)) {
+      return res.status(401).json({ error: 'PIN Studio tidak valid.' });
+    }
+    const ch = getOrCreateCamChannel(camId);
+    ch.isBroadcasterOnline = true;
+    ch.lastHeartbeatAt = Date.now();
+    upsertWebRtcBroadcasterDb(ch.id, ch.label, ch.resolution, ch.fps, ch.dbMediaId);
+
+    const rows = db.prepare(`
+      SELECT id, sender_id, msg_type, payload
+      FROM webrtc_signals
+      WHERE cam_id = ? AND target_role = 'broadcaster' AND id > ?
+      ORDER BY id ASC LIMIT 40
+    `).all(camId, since);
+
+    const messages = rows.map((r) => {
+      let parsed = {};
+      try { parsed = JSON.parse(r.payload || '{}'); } catch {}
+      return { id: r.id, type: r.msg_type, viewerId: r.sender_id || parsed.viewerId, ...parsed };
+    });
+    const lastId = rows.length ? rows[rows.length - 1].id : since;
+    return res.json({ ok: true, cam: camId, lastId, messages });
+  }
+
+  // Viewer poll
+  const targetCamId = resolveActiveCamIdForViewer(camId);
+  const fresh = getFreshDbBroadcasters(25000);
+  const isLive = fresh.some((r) => r.cam_id === targetCamId);
+
+  const rows = db.prepare(`
+    SELECT id, cam_id, sender_id, msg_type, payload
+    FROM webrtc_signals
+    WHERE target_role = 'viewer' AND (target_id = ? OR target_id = '*') AND id > ?
+      AND (cam_id = ? OR cam_id = ?)
+    ORDER BY id ASC LIMIT 40
+  `).all(viewerId, since, targetCamId, camId);
+
+  const messages = rows.map((r) => {
+    let parsed = {};
+    try { parsed = JSON.parse(r.payload || '{}'); } catch {}
+    return { id: r.id, type: r.msg_type, cam: r.cam_id, ...parsed };
+  });
+  const lastId = rows.length ? rows[rows.length - 1].id : since;
+  return res.json({
+    ok: true,
+    cam: targetCamId,
+    live: isLive,
+    snapshotUrl: targetCamId === 'main' ? '/api/camera/snapshot.jpg' : `/api/camera/snapshot.jpg?cam=${encodeURIComponent(targetCamId)}`,
+    lastId,
+    messages
+  });
+});
 
 // 1. SSE Event Stream for Broadcaster (Reporter Phone) or Viewers (Admin, Homepage, /live)
 app.get('/api/webrtc/events', (req, res) => {
@@ -2167,7 +2443,7 @@ app.get('/api/webrtc/events', (req, res) => {
   }
 });
 
-// 2. Relay SDP Offer / Answer / ICE Candidates between Broadcaster & Viewer
+// 2. Relay SDP Offer / Answer / ICE Candidates between Broadcaster & Viewer (SQLite + SSE)
 app.post('/api/webrtc/signal', (req, res) => {
   const { cam, from, viewerId, type, sdp, candidate } = req.body || {};
   const ch = getOrCreateCamChannel(cam || 'main');
@@ -2177,7 +2453,8 @@ app.post('/api/webrtc/signal', (req, res) => {
       return res.status(401).json({ error: 'PIN Studio tidak valid.' });
     }
     ch.lastHeartbeatAt = Date.now();
-    // Deliver to viewer whether they joined this specific camId OR the master 'main' channel
+    pushWebRtcSignal(ch.id, 'viewer', viewerId || '*', ch.id, type, { sdp, candidate });
+    // Also deliver to any local SSE viewer
     const vRes = ch.viewers.get(viewerId) || getOrCreateCamChannel('main').viewers.get(viewerId);
     if (vRes) {
       sendSseEvent(vRes, { type, sdp, candidate, cam: ch.id });
@@ -2186,15 +2463,17 @@ app.post('/api/webrtc/signal', (req, res) => {
   }
 
   // Signal from Viewer -> Active Broadcaster
-  const targetBc = resolveBroadcasterForViewer(cam || 'main');
+  const targetCamId = resolveActiveCamIdForViewer(cam || 'main');
+  pushWebRtcSignal(targetCamId, 'broadcaster', '', viewerId || '', type, { sdp, candidate, viewerId });
+  const targetBc = getOrCreateCamChannel(targetCamId);
   if (targetBc.broadcasterSse) {
     sendSseEvent(targetBc.broadcasterSse, { type, sdp, candidate, viewerId, cam: targetBc.id });
   }
   res.json({ ok: true });
 });
 
-// 3. Broadcaster heartbeat + optional live thumbnail snapshot (keeps DB preview fresh at ~0 bandwidth)
-app.post('/api/webrtc/heartbeat', express.raw({ type: ['image/jpeg', 'application/octet-stream'], limit: '1mb' }), (req, res) => {
+// 3. Broadcaster heartbeat + live video frame cache (keeps cross-worker preview & HTTPS fallback smooth!)
+app.post('/api/webrtc/heartbeat', express.raw({ type: ['image/jpeg', 'application/octet-stream'], limit: '2mb' }), (req, res) => {
   if (!isCameraAuthorized(req)) {
     return res.status(401).json({ error: 'PIN Studio tidak valid.' });
   }
@@ -2204,20 +2483,23 @@ app.post('/api/webrtc/heartbeat', express.raw({ type: ['image/jpeg', 'applicatio
   ch.mode = 'webrtc';
   if (req.query.label) ch.label = String(req.query.label).slice(0, 70);
   if (req.query.fps) ch.fps = parseInt(req.query.fps, 10) || 30;
-  if (req.query.res) ch.resolution = String(req.query.res).slice(0, 20);
+  if (req.query.res) ch.resolution = String(req.query.res).slice(0, 24);
   if (Buffer.isBuffer(req.body) && req.body.length > 200) {
     ch.latestFrame = req.body;
     ch.lastFrameAt = Date.now();
+    saveSharedCamFrame(ch.id, req.body);
     // Mirror snapshot to 'main' if main is idle
     if (ch.id !== 'main') {
       const mainCh = getOrCreateCamChannel('main');
       if (!mainCh.isBroadcasterOnline) {
         mainCh.latestFrame = req.body;
         mainCh.lastFrameAt = Date.now();
+        saveSharedCamFrame('main', req.body);
       }
     }
   }
   const dbMediaId = ensureCameraRegisteredInPlayoutDb(ch);
+  upsertWebRtcBroadcasterDb(ch.id, ch.label, ch.resolution, ch.fps, dbMediaId);
   res.json({ ok: true, cam: ch.id, dbMediaId, viewers: ch.viewers.size });
 });
 
@@ -2268,6 +2550,12 @@ app.post('/api/camera/stop', (req, res) => {
   ch.isBroadcasterOnline = false;
   ch.lastFrameAt = 0;
   ch.fps = 0;
+  removeWebRtcBroadcasterDb(ch.id);
+  pushWebRtcSignal(ch.id, 'viewer', '*', ch.id, 'broadcaster_offline', {});
+  try {
+    const p = getSharedFramePath(ch.id);
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  } catch {}
   if (ch.broadcasterSse) {
     try { ch.broadcasterSse.end(); } catch {}
     ch.broadcasterSse = null;
@@ -2355,14 +2643,23 @@ app.post('/api/admin/camera/tunnel/stop', requireAdmin, (_req, res) => {
   res.json({ ok: true, status: 'idle' });
 });
 
-// Latest single frame snapshot
+// Latest single frame snapshot (RAM + cross-worker shared /tmp cache)
 app.get('/api/camera/snapshot.jpg', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const ch = getOrCreateCamChannel(req.query.cam || 'main');
-  if (ch.latestFrame && (Date.now() - ch.lastFrameAt) < 20000) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const camId = slugify(req.query.cam || 'main') || 'main';
+  const ch = getOrCreateCamChannel(camId);
+  if (ch.latestFrame && (Date.now() - ch.lastFrameAt) < 25000) {
     res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Live-Frame', '1');
     return res.send(ch.latestFrame);
   }
+  const sharedBuf = readSharedCamFrame(camId, 25000);
+  if (sharedBuf) {
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Live-Frame', '1');
+    return res.send(sharedBuf);
+  }
+  res.setHeader('X-Live-Frame', '0');
   res.sendFile(path.join(__dirname, 'public', 'images', 'studio-live.jpg'));
 });
 

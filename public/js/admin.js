@@ -1858,8 +1858,8 @@
             stopAdminWebRtcPreview();
             adminWebRtcPreview = window.TvWebRtcViewer.create(camId, previewVideo, {
               muted: true,
-              onStream: () => {
-                previewVideo.hidden = false;
+              onStream: (stream) => {
+                previewVideo.hidden = !stream;
                 if (previewImg) previewImg.hidden = true;
               },
               onOffline: () => stopAdminWebRtcPreview()
@@ -2208,69 +2208,119 @@
       updateResLabel();
 
       const info = await api('/api/admin/camera/info');
-      const pin = encodeURIComponent(info.pin || '123456');
+      const rawPin = info.pin || '123456';
+      const pin = encodeURIComponent(rawPin);
       const camId = 'vmix-vcam';
-      const title = encodeURIComponent('Live Studio vMix / OBS Full HD');
+      const rawTitle = 'Live Studio vMix / OBS Full HD';
+      const title = encodeURIComponent(rawTitle);
       const iceServers = [
         { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun.cloudflare.com:3478' }
       ];
 
-      vcamSse = new EventSource(`/api/webrtc/events?role=broadcaster&cam=${camId}&pin=${pin}&label=${title}&fps=30&res=1920x1080%20Full%20HD`);
-      vcamSse.onmessage = async (ev) => {
-        let msg = null;
-        try { msg = JSON.parse(ev.data); } catch { return; }
-        if (!msg || msg.type === 'ping') return;
-        if (msg.type === 'viewer_join' && msg.viewerId) {
-          const pc = new RTCPeerConnection({ iceServers });
-          vcamPeers.set(msg.viewerId, pc);
-          for (const tr of vcamStream.getTracks()) {
-            const sender = pc.addTrack(tr, vcamStream);
-            if (tr.kind === 'video' && sender.getParameters && sender.setParameters) {
-              try {
-                const p = sender.getParameters();
-                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-                p.encodings[0].maxBitrate = 4_500_000; // Crisp Full HD 1080p bitrate
-                p.encodings[0].maxFramerate = 30;
-                p.degradationPreference = 'maintain-resolution';
-                await sender.setParameters(p);
-              } catch {}
-            }
-          }
-          pc.onicecandidate = (e) => {
-            if (e.candidate) {
-              fetch('/api/webrtc/signal', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pin: info.pin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'ice', candidate: e.candidate })
-              }).catch(() => {});
-            }
-          };
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          await fetch('/api/webrtc/signal', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pin: info.pin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'offer', sdp: pc.localDescription })
-          });
-        } else if (msg.type === 'answer' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
-          await vcamPeers.get(msg.viewerId).setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
-        } else if (msg.type === 'ice' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
-          await vcamPeers.get(msg.viewerId).addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
-        } else if (msg.type === 'viewer_leave' && vcamPeers.has(msg.viewerId)) {
-          try { vcamPeers.get(msg.viewerId).close(); } catch {}
-          vcamPeers.delete(msg.viewerId);
+      // Join via hosting-proof HTTP polling signaling (works on cPanel LiteSpeed over HTTPS port 443!)
+      const joinData = await api('/api/webrtc/join', {
+        method: 'POST',
+        body: JSON.stringify({
+          role: 'broadcaster',
+          cam: camId,
+          pin: rawPin,
+          label: rawTitle,
+          fps: 30,
+          res: '1920x1080 Full HD'
+        })
+      });
+      let vcamLastId = Number(joinData.lastId || 0);
+      const vcamCanvas = document.createElement('canvas');
+      const vcamCtx = vcamCanvas.getContext('2d', { alpha: false });
+      let vcamFrameBusy = false;
+
+      const pushVcamFrame = () => {
+        if (!vcamStream || vcamFrameBusy) return;
+        vcamFrameBusy = true;
+        const postBuf = (blob) => {
+          fetch(`/api/webrtc/heartbeat?pin=${pin}&cam=${camId}&label=${title}&fps=30&res=1920x1080%20Full%20HD`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'image/jpeg' },
+            body: blob || new Uint8Array(0)
+          }).catch(() => {}).finally(() => { vcamFrameBusy = false; });
+        };
+        if (vEl.readyState >= 2) {
+          vcamCanvas.width = 854;
+          vcamCanvas.height = 480;
+          vcamCtx.drawImage(vEl, 0, 0, 854, 480);
+          vcamCanvas.toBlob((blob) => postBuf(blob), 'image/jpeg', 0.68);
+        } else {
+          postBuf(null);
         }
       };
 
-      vcamHeartbeat = setInterval(() => {
-        fetch(`/api/webrtc/heartbeat?pin=${pin}&cam=${camId}&label=${title}&fps=30&res=1920x1080%20Full%20HD`, {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(0)
-        }).catch(() => {});
-      }, 5000);
+      const pollVcamSignals = async () => {
+        if (!vcamStream) return;
+        try {
+          const res = await fetch(`/api/webrtc/poll?role=broadcaster&cam=${camId}&pin=${pin}&since=${vcamLastId}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (typeof data.lastId === 'number' && data.lastId > vcamLastId) vcamLastId = data.lastId;
+            for (const msg of data.messages || []) {
+              if (msg.type === 'viewer_join' && msg.viewerId) {
+                if (vcamPeers.has(msg.viewerId)) {
+                  try { vcamPeers.get(msg.viewerId).close(); } catch {}
+                }
+                const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
+                vcamPeers.set(msg.viewerId, pc);
+                for (const tr of vcamStream.getTracks()) {
+                  const sender = pc.addTrack(tr, vcamStream);
+                  if (tr.kind === 'video' && sender.getParameters && sender.setParameters) {
+                    try {
+                      const p = sender.getParameters();
+                      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                      p.encodings[0].maxBitrate = 4_500_000;
+                      p.encodings[0].maxFramerate = 30;
+                      p.degradationPreference = 'maintain-resolution';
+                      await sender.setParameters(p);
+                    } catch {}
+                  }
+                }
+                pc.onicecandidate = (e) => {
+                  if (e.candidate) {
+                    fetch('/api/webrtc/signal', {
+                      method: 'POST', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ pin: rawPin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'ice', candidate: e.candidate })
+                    }).catch(() => {});
+                  }
+                };
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                await fetch('/api/webrtc/signal', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ pin: rawPin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'offer', sdp: pc.localDescription })
+                });
+              } else if (msg.type === 'answer' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
+                await vcamPeers.get(msg.viewerId).setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+              } else if (msg.type === 'ice' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
+                await vcamPeers.get(msg.viewerId).addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+              } else if (msg.type === 'viewer_leave' && vcamPeers.has(msg.viewerId)) {
+                try { vcamPeers.get(msg.viewerId).close(); } catch {}
+                vcamPeers.delete(msg.viewerId);
+              }
+            }
+          }
+        } catch {}
+        if (vcamStream) {
+          vcamSse = setTimeout(pollVcamSignals, 550);
+        }
+      };
+
+      pushVcamFrame();
+      vcamHeartbeat = setInterval(pushVcamFrame, 400);
+      pollVcamSignals();
 
       const st = $('#bioVcamStatus');
       st.textContent = '● LIVE FULL HD 1080p';
       st.className = 'status-pill live';
-      showToast('Virtual Camera vMix/OBS aktif Full HD 1920×1080 (16:9 • 30 FPS)!');
+      showToast('Virtual Camera vMix/OBS aktif Full HD 1920×1080 (HTTPS) & langsung masuk Playout -> Halaman Utama!');
     } catch (err) {
       showToast(`Gagal membuka Virtual Camera: ${err.message}`, true);
     }
@@ -2278,7 +2328,8 @@
 
   function stopVirtualCamBroadcast(notify = true) {
     clearInterval(vcamHeartbeat);
-    if (vcamSse) { try { vcamSse.close(); } catch {} vcamSse = null; }
+    clearTimeout(vcamSse);
+    vcamSse = null;
     for (const pc of vcamPeers.values()) { try { pc.close(); } catch {} }
     vcamPeers.clear();
     if (vcamStream) { vcamStream.getTracks().forEach((t) => t.stop()); vcamStream = null; }

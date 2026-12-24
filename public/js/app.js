@@ -214,8 +214,9 @@
 
     if (item.media_type === 'camera' && item.media_url && item.media_url.startsWith('webrtc://')) {
       if (item.thumbnail_url) $('#livePoster').src = item.thumbnail_url;
-      // Auto-start 30fps WebRTC HD broadcast on Homepage when Channel 1 is ON AIR with a Live Reporter!
-      if (changed) {
+      // Auto-start live HD broadcast on Homepage immediately (on cut-in OR fresh page load!)
+      const activeCamId = item.media_url.replace('webrtc://', '').trim() || 'main';
+      if (changed || !state.webrtcViewer || state.webrtcViewer.camId !== activeCamId) {
         playCurrentSource('camera', item.media_url, 0);
       }
     } else if (item.media_type === 'camera' && item.media_url && !item.media_url.endsWith('.m3u8') && !item.media_url.endsWith('.mp4')) {
@@ -358,8 +359,8 @@
       state.isPlayingLive = true;
       state.webrtcViewer = window.TvWebRtcViewer.create(camId, videoEl, {
         muted: state.isMuted,
-        onStream: () => {
-          videoEl.hidden = false;
+        onStream: (stream) => {
+          videoEl.hidden = !stream;
           playBtn.hidden = true;
           simBar.hidden = true;
         },

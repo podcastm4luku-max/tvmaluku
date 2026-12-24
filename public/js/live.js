@@ -380,8 +380,8 @@
       stage.classList.remove('sim-playing');
       state.webrtcViewer = window.TvWebRtcViewer.create(camId, videoEl, {
         muted: state.userMuted,
-        onStream: () => {
-          videoEl.hidden = false;
+        onStream: (stream) => {
+          videoEl.hidden = !stream;
           state.isPlaying = true;
           $('#btnPlayPause').textContent = '❚❚ Jeda';
           $('#tvCenterBtn').hidden = true;

@@ -15,9 +15,11 @@
   let facingMode = 'environment';
   let micEnabled = true;
   let isLive = false;
-  let sse = null;
+  let pollTimer = null;
+  let lastSignalId = 0;
   const peers = new Map(); // viewerId -> RTCPeerConnection
-  let heartbeatTimer = null;
+  let framePushTimer = null;
+  let framePushInFlight = false;
   let clockTimer = null;
   let liveStartedAt = 0;
   let dbMediaId = null;
@@ -163,9 +165,11 @@
     $('#vfStats').textContent = `${prof.label} • 30 FPS • 👁 ${activeCount}`;
   }
 
-  // Send 1 lightweight thumbnail snapshot every 5s (keeps Playout DB Clip Bin thumbnail fresh at ~0 bandwidth)
+  // Push smooth live JPEG frame + heartbeat (~2.5 FPS HTTPS relay + instant Playout DB sync)
+  // Guarantees live video on Homepage & /live even across strict 4G CGNAT or LiteSpeed hosting!
   function sendHeartbeatAndThumb() {
-    if (!isLive) return;
+    if (!isLive || framePushInFlight) return;
+    framePushInFlight = true;
     const pin = encodeURIComponent($('#camPin').value.trim());
     const title = encodeURIComponent($('#camLabel').value.trim() || 'Live Streaming Reporter');
     const prof = getQualityProfile();
@@ -183,16 +187,23 @@
         if (res.ok) {
           const info = await res.json();
           dbMediaId = info.dbMediaId || dbMediaId;
-          $('#onAirSubText').textContent = `● Terbaca di DB Playout #${dbMediaId || 'OK'} • ${prof.label} 30 FPS + Audio`;
+          $('#onAirSubText').textContent = `● ON AIR di Website & Playout #${dbMediaId || 'OK'} • ${prof.label} 30 FPS + Audio`;
         }
-      } catch {}
+      } catch {
+      } finally {
+        framePushInFlight = false;
+      }
     };
 
     if (videoEl.readyState >= 2) {
-      canvasEl.width = 480;
-      canvasEl.height = 270;
-      ctx.drawImage(videoEl, 0, 0, 480, 270);
-      canvasEl.toBlob((blob) => postHb(blob), 'image/jpeg', 0.65);
+      const vw = videoEl.videoWidth || 640;
+      const vh = videoEl.videoHeight || 360;
+      const targetW = Math.min(640, vw);
+      const targetH = Math.max(240, Math.round((targetW * vh) / vw));
+      canvasEl.width = targetW;
+      canvasEl.height = targetH;
+      ctx.drawImage(videoEl, 0, 0, targetW, targetH);
+      canvasEl.toBlob((blob) => postHb(blob), 'image/jpeg', 0.62);
     } else {
       postHb(null);
     }
@@ -205,6 +216,49 @@
     const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
     const s = String(sec % 60).padStart(2, '0');
     $('#liveTimer').textContent = `${h}:${m}:${s}`;
+  }
+
+  async function pollBroadcasterSignals() {
+    if (!isLive) return;
+    const pin = encodeURIComponent($('#camPin').value.trim());
+    try {
+      const res = await fetch(
+        `/api/webrtc/poll?role=broadcaster&cam=${encodeURIComponent(camId)}&pin=${pin}&since=${lastSignalId}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.lastId === 'number' && data.lastId > lastSignalId) {
+          lastSignalId = data.lastId;
+        }
+        for (const msg of data.messages || []) {
+          if (msg.type === 'viewer_join' && msg.viewerId) {
+            connectToViewer(msg.viewerId);
+          } else if (msg.type === 'viewer_leave' && msg.viewerId) {
+            const pc = peers.get(msg.viewerId);
+            if (pc) { try { pc.close(); } catch {} peers.delete(msg.viewerId); }
+            updateViewerStats();
+          } else if (msg.type === 'answer' && msg.viewerId && msg.sdp) {
+            const pc = peers.get(msg.viewerId);
+            if (pc) {
+              try { await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); } catch {}
+            }
+          } else if (msg.type === 'ice' && msg.viewerId && msg.candidate) {
+            const pc = peers.get(msg.viewerId);
+            if (pc) {
+              try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+            }
+          }
+        }
+      }
+    } catch {
+      if (isLive) {
+        $('#onAirSubText').textContent = 'Sinyal 4G lambat, menyambung ulang otomatis...';
+      }
+    }
+    if (isLive) {
+      pollTimer = setTimeout(pollBroadcasterSignals, 550);
+    }
   }
 
   async function goLive() {
@@ -220,9 +274,33 @@
       if (!ok) return;
     }
 
-    const pin = encodeURIComponent($('#camPin').value.trim());
+    const pin = $('#camPin').value.trim();
     const prof = getQualityProfile();
-    const sseUrl = `/api/webrtc/events?role=broadcaster&cam=${encodeURIComponent(camId)}&pin=${pin}&label=${encodeURIComponent(title)}&fps=30&res=${encodeURIComponent(prof.label)}`;
+
+    try {
+      const joinRes = await fetch('/api/webrtc/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role: 'broadcaster',
+          cam: camId,
+          pin,
+          label: title,
+          fps: 30,
+          res: prof.label
+        })
+      });
+      const joinData = await joinRes.json();
+      if (!joinRes.ok) {
+        showToast(joinData.error || 'PIN Studio tidak valid!', true);
+        return;
+      }
+      dbMediaId = joinData.dbMediaId || dbMediaId;
+      lastSignalId = Number(joinData.lastId || 0);
+    } catch (err) {
+      showToast(`Gagal menyambung ke server siaran: ${err.message}`, true);
+      return;
+    }
 
     isLive = true;
     liveStartedAt = Date.now();
@@ -231,55 +309,25 @@
     $('#preLivePanel').hidden = true;
     $('#onAirBar').hidden = false;
     $('#onAirTitleText').textContent = title;
+    showToast(`Siaran LIVE aktif! Langsung tayang di Halaman Utama & Playout (#${dbMediaId || 'OK'}).`);
 
-    sse = new EventSource(sseUrl);
-    sse.onmessage = async (ev) => {
-      let msg = null;
-      try { msg = JSON.parse(ev.data); } catch { return; }
-      if (!msg || msg.type === 'ping') return;
-
-      if (msg.type === 'ready') {
-        dbMediaId = msg.dbMediaId;
-        showToast(`Siaran LIVE aktif! Otomatis terbaca di Database Playout (#${dbMediaId}).`);
-        sendHeartbeatAndThumb();
-      } else if (msg.type === 'viewer_join' && msg.viewerId) {
-        connectToViewer(msg.viewerId);
-      } else if (msg.type === 'viewer_leave' && msg.viewerId) {
-        const pc = peers.get(msg.viewerId);
-        if (pc) { try { pc.close(); } catch {} peers.delete(msg.viewerId); }
-        updateViewerStats();
-      } else if (msg.type === 'answer' && msg.viewerId && msg.sdp) {
-        const pc = peers.get(msg.viewerId);
-        if (pc) {
-          try { await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); } catch {}
-        }
-      } else if (msg.type === 'ice' && msg.viewerId && msg.candidate) {
-        const pc = peers.get(msg.viewerId);
-        if (pc) {
-          try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
-        }
-      }
-    };
-
-    sse.onerror = () => {
-      if (isLive) {
-        $('#onAirSubText').textContent = 'Sinyal 4G lambat, menyambung ulang otomatis...';
-      }
-    };
-
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(sendHeartbeatAndThumb, 5000);
+    sendHeartbeatAndThumb();
+    clearInterval(framePushTimer);
+    framePushTimer = setInterval(sendHeartbeatAndThumb, 400);
     clearInterval(clockTimer);
     clockTimer = setInterval(updateTimer, 1000);
     updateTimer();
     updateViewerStats();
+    clearTimeout(pollTimer);
+    pollBroadcasterSignals();
   }
 
   function stopLive(notifyServer = true) {
     isLive = false;
-    clearInterval(heartbeatTimer);
+    clearInterval(framePushTimer);
+    clearTimeout(pollTimer);
     clearInterval(clockTimer);
-    if (sse) { try { sse.close(); } catch {} sse = null; }
+    framePushInFlight = false;
     for (const pc of peers.values()) { try { pc.close(); } catch {} }
     peers.clear();
 
