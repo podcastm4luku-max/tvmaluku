@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin CMS &amp; Database — TV Maluku Online</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:ital,wght@0,400;0,700;0,900;1,400&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body>
+  <!-- LOGIN SCREEN -->
+  <div class="login-screen" id="loginScreen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="login-logo">▶</div>
+        <div>
+          <h1>TV MALUKU ONLINE</h1>
+          <p>Admin Control Room &amp; Database CMS</p>
+        </div>
+      </div>
+
+      <form id="loginForm" class="login-form">
+        <div class="form-group">
+          <label for="loginUsername">Username atau Email</label>
+          <input type="text" id="loginUsername" placeholder="Masukkan username atau email" required autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" placeholder="••••••••" required autocomplete="current-password" />
+        </div>
+        <div class="login-error" id="loginError" hidden></div>
+        <button type="submit" class="btn-primary full-width" id="loginSubmitBtn">Masuk ke Dashboard</button>
+      </form>
+
+      <a href="/" class="back-home-link">&larr; Kembali ke Website TV Maluku Online</a>
+    </div>
+  </div>
+
+  <!-- ADMIN APP SHELL -->
+  <div class="admin-shell" id="adminShell" hidden>
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="adminSidebar">
+      <div class="sidebar-brand">
+        <div class="sb-logo">▶</div>
+        <div>
+          <div class="sb-title">TV MALUKU</div>
+          <div class="sb-sub">Admin CMS &amp; DB</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button type="button" class="sb-link active" data-tab="overview">📊 Dashboard</button>
+        <button type="button" class="sb-link" data-tab="playout">🎛️ Playout Client (Ch 1)</button>
+        <button type="button" class="sb-link" data-tab="broadcast-io">🎥 vMix / OBS &amp; Output Live</button>
+        <button type="button" class="sb-link" data-tab="live">📡 Live Streaming</button>
+        <button type="button" class="sb-link" data-tab="news">📰 Kelola Berita</button>
+        <button type="button" class="sb-link" data-tab="schedules">🕒 Jadwal Tayang</button>
+        <button type="button" class="sb-link" data-tab="vod">🎬 Program VOD</button>
+        <button type="button" class="sb-link" data-tab="radio">🎙️ Radio &amp; Podcast</button>
+        <button type="button" class="sb-link" data-tab="regions">🗺️ Regional Maluku</button>
+        <div class="sb-divider">SISTEM &amp; DATABASE</div>
+        <button type="button" class="sb-link" data-tab="security">🛡️ Keamanan &amp; Anti-Hack <span class="sb-alert-badge" id="sbSecBadge" hidden>0</span></button>
+        <button type="button" class="sb-link" data-tab="users">👤 Akun Admin</button>
+        <button type="button" class="sb-link" data-tab="database">🗄️ Database Explorer</button>
+        <button type="button" class="sb-link" data-tab="settings">⚙️ Pengaturan Situs</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/" target="_blank" class="sb-view-site">🌐 Buka Website Utama</a>
+        <button type="button" class="sb-logout" id="logoutBtn">Keluar (Logout)</button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="menu-toggle" id="sidebarToggle">☰</button>
+          <h2 id="pageTitle">Dashboard Overview</h2>
+        </div>
+        <div class="topbar-right" style="display:flex;align-items:center;gap:10px;">
+          <button type="button" class="sec-pill-btn safe" id="topbarSecBtn" title="Status Keamanan & Notifikasi Serangan">
+            🛡️ Sistem Aman
+          </button>
+          <span class="admin-badge" id="adminUserBadge">Admin</span>
+        </div>
+      </header>
+
+      <!-- REAL-TIME HACK / INTRUSION ALERT BANNER -->
+      <div class="sec-alert-banner" id="secAlertBanner" hidden>
+        <div class="sec-alert-text" id="secAlertBannerText">🚨 Terdeteksi percobaan peretasan!</div>
+        <div class="btn-row">
+          <button type="button" class="btn-outline btn-sm" id="secBannerInspectBtn">Lihat Detail</button>
+          <button type="button" class="btn-outline btn-sm" id="secBannerDismissBtn">Tutup</button>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" hidden></div>
+
+      <main class="content-body">
+        <!-- 1. OVERVIEW -->
+        <section class="tab-panel active" id="tab-overview">
+          <div class="card-head" style="margin-bottom:14px;">
+            <div>
+              <h3 style="color:#0b1836;">Statistik Penonton &amp; Klik Real-Time TV Maluku Digital</h3>
+              <p class="muted-sub">Diperbarui otomatis setiap 5 detik langsung dari database &amp; pengunjung aktif</p>
+            </div>
+            <button type="button" class="btn-outline btn-sm" id="resetAnalyticsBtn">🔄 Reset Statistik ke 0</button>
+          </div>
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-head">
+                <h3>Status Siaran Saat Ini</h3>
+                <button type="button" class="btn-outline btn-sm" data-goto-tab="live">Kelola Live</button>
+              </div>
+              <div id="overviewLiveBox"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>Berita Terbaru</h3>
+                <button type="button" class="btn-outline btn-sm" data-goto-tab="news">Semua Berita</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>Judul</th><th>Kategori</th><th>Dibaca</th></tr>
+                  </thead>
+                  <tbody id="overviewNewsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:20px;">
+            <div class="card-head">
+              <h3>Pantauan Klik &amp; Penonton Real-Time (Terbaru)</h3>
+              <span class="status-pill live" id="overviewLiveCounterPill">● 0 Penonton Online</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>Waktu</th><th>Aktivitas</th><th>Halaman</th><th>Item yang Diklik / Ditonton</th></tr>
+                </thead>
+                <tbody id="overviewRealtimeEventsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:20px;">
+            <div class="card-head">
+              <h3>Log Aktivitas Admin (Audit Trail)</h3>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Waktu</th><th>Admin</th><th>Aksi</th><th>Tabel</th><th>Detail</th></tr>
+                </thead>
+                <tbody id="overviewLogsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. PLAYOUT CLIENT (CHANNEL 1 AUTOMATION) -->
+        <section class="tab-panel" id="tab-playout">
+          <div class="playout-deck">
+            <!-- Playout Header Strip -->
+            <div class="playout-header">
+              <div class="playout-brand-title">
+                <span class="playout-ch-icon">▶</span>
+                <span>Playout Client — <strong id="poChannelTitle">[Channel 1 - PLAY]</strong></span>
+              </div>
+              <div class="playout-header-toggles">
+                <button type="button" class="po-toggle-btn active" id="poToggleAutoLive" title="Saat reporter HP mulai live, otomatis langsung masuk & tayang ON AIR di Channel 1">
+                  ⚡ Auto Live Terkini: <strong id="poAutoLiveLabel">ON</strong>
+                </button>
+                <button type="button" class="po-live-preview-link" id="poLiveTerkiniBtn" style="border:none;background:#e11d48;">
+                  🔴 + Live Terkini
+                </button>
+                <button type="button" class="po-toggle-btn active" id="poToggleSync" title="Hubungkan otomatis ke Menu Utama & Live Streaming">
+                  🔗 Auto-Sync Web &amp; Live TV: <strong id="poSyncLabel">ON</strong>
+                </button>
+                <button type="button" class="po-toggle-btn active" id="poToggleLoop" title="Ulangi playlist otomatis 24 jam">
+                  🔁 Loop 24 Jam: <strong id="poLoopLabel">ON</strong>
+                </button>
+                <a href="/live" target="_blank" class="po-live-preview-link">📺 Buka Layar TV (/live)</a>
+              </div>
+            </div>
+
+            <!-- Broadcast Transport Bar matching Playout Client hardware UI -->
+            <div class="playout-transport">
+              <div class="po-transport-btns">
+                <button type="button" class="po-btn" data-po-cmd="prev" title="Klip Sebelumnya">⏮</button>
+                <button type="button" class="po-btn pause" data-po-cmd="pause" title="Jeda (Pause)">⏸</button>
+                <button type="button" class="po-btn play" data-po-cmd="play" title="Putar (Play)">▶</button>
+                <button type="button" class="po-btn next" data-po-cmd="next" title="Lanjut Klip Berikutnya">⏭</button>
+                <button type="button" class="po-btn stop" data-po-cmd="stop" title="Hentikan (Stop)">⏹</button>
+                <button type="button" class="po-btn" data-po-cmd="reset_rundown" title="Ulang Rundown dari Awal">↺</button>
+              </div>
+
+              <div class="po-clock-box">
+                <div class="po-link-ok" id="poLinkStatus">Link OK</div>
+                <div class="po-digital-clock" id="poDigitalClock">00.00.00</div>
+              </div>
+
+              <div class="po-onair-meter">
+                <div class="po-onair-top">
+                  <span class="po-red-arrow">▶▶</span>
+                  <span class="po-now-label" id="poNowPlayingName">Memuat Channel 1...</span>
+                  <span class="po-countdown" id="poCountdown">00:00</span>
+                </div>
+                <div class="po-progress-track">
+                  <div class="po-progress-fill" id="poProgressFill" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Rundown / Playlist Table -->
+            <div class="playout-rundown-wrap">
+              <table class="playout-table">
+                <thead>
+                  <tr>
+                    <th style="width:74px;">Bermain</th>
+                    <th style="width:92px;">Masuk</th>
+                    <th style="width:86px;">Gambar</th>
+                    <th>Mengajukan (File / Program)</th>
+                    <th style="width:84px;">Tipe</th>
+                    <th style="width:78px;">Durasi</th>
+                    <th style="width:188px;">Kontrol</th>
+                  </tr>
+                </thead>
+                <tbody id="poRundownBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Clip Bin / Media Library ("Menambahkan untuk menyalurkan 1") -->
+            <div class="playout-clipbin">
+              <!-- Kotak Input Langsung Kamera HP -> Playout Channel 1 -->
+              <div class="po-camera-box" id="poCameraBox">
+                <div class="po-camera-preview">
+                  <img id="poCameraPreviewImg" src="/api/camera/snapshot.jpg" alt="Preview Kamera HP" />
+                  <video id="poCameraPreviewVideo" autoplay playsinline muted hidden style="width:100%;height:100%;object-fit:cover;display:block;"></video>
+                  <span class="po-cam-badge" id="poCamLiveBadge">STANDBY</span>
+                </div>
+                <div class="po-camera-controls">
+                  <div class="po-camera-title-row">
+                    <strong>📱 Input Kamera HP Langsung ke Playout</strong>
+                    <span class="muted-sub" id="poCamMeta">Menunggu koneksi kamera HP...</span>
+                  </div>
+                  <div class="po-camera-inputs">
+                    <input type="text" id="poCamTitle" value="Siaran Langsung Kamera HP" placeholder="Judul Liputan Kamera HP" />
+                    <input type="text" id="poCamCustomUrl" placeholder="Opsional: URL IP Webcam HP (mis. http://192.168.1.5:8080/video)" />
+                  </div>
+                  <div class="po-camera-link-row">
+                    <span class="muted-sub">🌐 Link Luar Studio (4G/Internet):</span>
+                    <code id="poCamPublicUrl">Menyiapkan link HTTPS publik...</code>
+                    <button type="button" class="po-mini-btn" id="poCamCopyBtn">Salin Link</button>
+                    <a href="#" target="_blank" class="po-mini-btn" id="poCamWaBtn" title="Kirim link kamera ke WhatsApp Reporter">📤 WhatsApp</a>
+                    <button type="button" class="po-mini-btn" id="poCamTunnelBtn" title="Aktifkan / Buat Ulang Link Internet">🔄 Link Internet</button>
+                  </div>
+                  <div class="po-camera-link-row" style="opacity:0.8;">
+                    <span class="muted-sub">Wi-Fi Studio:</span>
+                    <code id="poCamLanUrl">Memuat link LAN...</code>
+                    <a href="/camera?pin=123456" target="_blank" class="po-mini-btn" id="poCamOpenLink">Buka Kamera</a>
+                  </div>
+                  <div class="btn-row">
+                    <button type="button" class="btn-outline btn-sm" id="poCamAddBtn">⬆ Masukkan ke Playout Ch 1</button>
+                    <button type="button" class="btn-primary btn-sm" id="poCamLiveNowBtn">▶ Tayangkan Kamera HP LIVE Sekarang</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="po-clipbin-head">
+                <div class="po-clipbin-title">
+                  <span>Menambahkan untuk Channel 1</span>
+                  <span class="po-up-arrow">⬆</span>
+                </div>
+                <button type="button" class="btn-primary btn-sm" id="addPlayoutMediaBtn">+ Upload Video / Tambah Klip</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Gambar</th>
+                      <th>Nama File</th>
+                      <th>Judul Klip</th>
+                      <th>Tipe</th>
+                      <th>Durasi</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="poMediaBinBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2B. vMix / OBS INPUT & PLAYOUT OUTPUT (YOUTUBE / FACEBOOK LIVE) -->
+        <section class="tab-panel" id="tab-broadcast-io">
+          <!-- BAGIAN 1: INPUT DARI vMix / OBS KE DATABASE PLAYOUT -->
+          <div class="two-col-grid" style="margin-bottom:20px;">
+            <!-- Card A: RTMP Ingest (vMix / OBS -> Port 1935 -> Playout DB) -->
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>📥 Input RTMP dari vMix &amp; OBS</h3>
+                  <p class="muted-sub">Kirim stream langsung dari vMix / OBS ke Database Playout</p>
+                </div>
+                <span class="status-pill off" id="bioRtmpStatus">STOPPED</span>
+              </div>
+
+              <div class="bio-info-box">
+                <div><strong>Server URL (tempel di vMix / OBS):</strong></div>
+                <div class="bio-copy-row">
+                  <code id="bioRtmpServerUrl">rtmp://127.0.0.1:1935/live</code>
+                  <button type="button" class="po-mini-btn" id="bioCopyRtmpUrl">Salin</button>
+                </div>
+                <div style="margin-top:8px;"><strong>Stream Key &amp; Judul Input:</strong></div>
+                <div class="form-grid" style="margin-top:6px;">
+                  <div class="form-group">
+                    <input type="text" id="bioRtmpKey" value="vmix" placeholder="Stream Key (mis. vmix)" />
+                  </div>
+                  <div class="form-group">
+                    <input type="text" id="bioRtmpTitle" value="Live Studio vMix / OBS" placeholder="Judul di Playout" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="btn-row" style="margin-top:12px;">
+                <button type="button" class="btn-primary btn-sm" id="bioStartRtmpBtn">▶ Aktifkan Penerima vMix/OBS</button>
+                <button type="button" class="btn-outline btn-sm" id="bioStopRtmpBtn">⏹ Stop</button>
+                <button type="button" class="btn-outline btn-sm" id="bioPushRtmpCh1Btn">⬆ Masuk Ch 1</button>
+                <button type="button" class="btn-primary btn-sm" style="background:#15803d;" id="bioRtmpOnAirBtn">🔴 Tayangkan ON AIR</button>
+              </div>
+              <p class="bio-log-line" id="bioRtmpLog">Status: Siap menerima stream RTMP dari vMix / OBS (FFmpeg).</p>
+            </div>
+
+            <!-- Card B: Tangkap Virtual Camera vMix / OBS (Full HD 1080p 16:9) -->
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>📹 Virtual Camera vMix / OBS (Full HD 1080p • 16:9)</h3>
+                  <p class="muted-sub">Resolusi Full HD (1080p) 1920 × 1080 piksel • Rasio aspek standar 16:9 ke Database Playout</p>
+                </div>
+                <span class="status-pill off" id="bioVcamStatus">STANDBY</span>
+              </div>
+
+              <div class="bio-vcam-preview" id="bioVcamPreviewWrap">
+                <video id="bioVcamVideo" autoplay playsinline muted></video>
+                <span class="bio-res-badge" id="bioVcamResBadge">Full HD 1920 × 1080 • 16:9</span>
+                <button type="button" class="bio-fs-btn" id="bioVcamFsBtn" title="Layar Penuh 16:9">⛶</button>
+              </div>
+
+              <div class="form-grid" style="margin-top:10px;">
+                <div class="form-group">
+                  <label>Pilih Kamera (vMix / OBS)</label>
+                  <select id="bioVcamVideoSelect"><option value="">Klik "Muat Perangkat"</option></select>
+                </div>
+                <div class="form-group">
+                  <label>Pilih Audio Studio / Mixer</label>
+                  <select id="bioVcamAudioSelect"><option value="">Audio Default</option></select>
+                </div>
+              </div>
+
+              <div class="btn-row" style="margin-top:12px;">
+                <button type="button" class="btn-outline btn-sm" id="bioRefreshDevicesBtn">🔄 Muat Perangkat</button>
+                <button type="button" class="btn-primary btn-sm" id="bioStartVcamBtn">● Mulai Input Virtual Cam</button>
+                <button type="button" class="btn-outline btn-sm" id="bioStopVcamBtn">⏹ Stop</button>
+                <button type="button" class="btn-primary btn-sm" style="background:#15803d;" id="bioVcamOnAirBtn">🔴 Tayangkan ON AIR</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- BAGIAN 2: PLAYOUT OUT -> LIVE KE YOUTUBE & FACEBOOK LIVE -->
+          <div class="card" style="margin-bottom:20px;">
+            <div class="card-head">
+              <div>
+                <h3>🚀 Playout OUT — Live Langsung ke YouTube &amp; Facebook</h3>
+                <p class="muted-sub">Dorong siaran Channel 1 Playout langsung ke YouTube Live &amp; Facebook Live sekaligus (Multistream RTMP/RTMPS)</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn-primary" id="bioStartAllOutBtn">🚀 GO LIVE SEMUA (YouTube + FB)</button>
+                <button type="button" class="btn-outline" id="bioStopAllOutBtn">⏹ Stop Semua Output</button>
+              </div>
+            </div>
+
+            <div class="bio-outputs-grid" id="bioOutputsGrid">
+              <!-- Populated from SQLite broadcast_outputs -->
+            </div>
+          </div>
+
+          <!-- BAGIAN 3: CLEAN PROGRAM OUT URL UNTUK OBS / vMix -->
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>🖥️ Playout Clean Program OUT (Untuk OBS Browser Source / vMix Web Input)</h3>
+                <p class="muted-sub">Gunakan link ini di OBS (<em>Browser Source 1920×1080</em>) atau vMix (<em>Web Browser Input</em>) jika ingin mengolah grafis/live melalui OBS/vMix</p>
+              </div>
+              <div class="btn-row">
+                <a href="/playout-out" target="_blank" class="btn-outline btn-sm">📺 Buka Layar Clean OUT</a>
+              </div>
+            </div>
+            <div class="bio-copy-row">
+              <code id="bioCleanOutUrl">http://localhost:3000/playout-out</code>
+              <button type="button" class="po-mini-btn" id="bioCopyCleanOut">Salin URL</button>
+              <span class="muted-sub">atau LAN:</span>
+              <code id="bioCleanOutLanUrl">http://127.0.0.1:3000/playout-out</code>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. LIVE STREAMING -->
+        <section class="tab-panel" id="tab-live">
+          <div class="card">
+            <div class="card-head">
+              <h3>Kontrol Siaran Langsung (Hero Player)</h3>
+              <span class="status-pill" id="liveBadgeAdmin">ON AIR</span>
+            </div>
+            <form id="liveForm" class="form-grid">
+              <div class="form-group">
+                <label>Nama Program Sedang Tayang</label>
+                <input type="text" name="program_name" required />
+              </div>
+              <div class="form-group">
+                <label>Judul Siaran</label>
+                <input type="text" name="title" required />
+              </div>
+              <div class="form-group">
+                <label>Label Lower-Third (Kiri Bawah)</label>
+                <input type="text" name="ticker_label" value="TV MALUKU ONLINE" />
+              </div>
+              <div class="form-group">
+                <label>Tipe Stream Video</label>
+                <select name="stream_type">
+                  <option value="demo">Mode Studio Demo (Poster + Animasi Live)</option>
+                  <option value="hls">HLS Live Stream (.m3u8)</option>
+                  <option value="youtube">YouTube Live / Embed URL</option>
+                  <option value="mp4">Direct Video (.mp4)</option>
+                </select>
+              </div>
+              <div class="form-group span-2">
+                <label>URL Stream (Isi jika memilih HLS / YouTube / MP4)</label>
+                <input type="text" name="stream_url" placeholder="https://...m3u8 atau https://www.youtube.com/watch?v=..." />
+              </div>
+              <div class="form-group span-2">
+                <label>Teks Running Ticker (Berita Berjalan di Bawah Video)</label>
+                <textarea name="ticker_text" rows="2"></textarea>
+              </div>
+              <div class="form-group">
+                <label>URL Poster / Thumbnail Studio</label>
+                <div class="upload-inline">
+                  <input type="text" name="poster_url" id="livePosterUrl" />
+                  <label class="btn-outline btn-upload">
+                    Upload Foto
+                    <input type="file" accept="image/*" hidden data-upload-target="#livePosterUrl" />
+                  </label>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Jumlah Penonton Live</label>
+                <input type="number" name="viewer_count" min="0" />
+              </div>
+              <div class="form-group span-2 checkbox-row">
+                <label class="switch-label">
+                  <input type="checkbox" name="is_live" />
+                  <span>Status Siaran Aktif (LIVE ON AIR)</span>
+                </label>
+              </div>
+              <div class="form-actions span-2">
+                <button type="submit" class="btn-primary">Simpan Konfigurasi Live Streaming</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 3. KELOLA BERITA -->
+        <section class="tab-panel" id="tab-news">
+          <div class="card">
+            <div class="card-head">
+              <h3>Daftar Berita Terbaru &amp; Populer</h3>
+              <button type="button" class="btn-primary" id="addNewsBtn">+ Tambah Berita Baru</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Foto</th><th>Judul Berita</th><th>Kategori</th><th>Daerah</th><th>Views</th><th>Aksi</th></tr>
+                </thead>
+                <tbody id="newsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. JADWAL TAYANG -->
+        <section class="tab-panel" id="tab-schedules">
+          <div class="card">
+            <div class="card-head">
+              <h3>Sedang Tayang / Jadwal Hari Ini (EPG)</h3>
+              <button type="button" class="btn-primary" id="addScheduleBtn">+ Tambah Jadwal</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Thumb</th><th>Jam</th><th>Program</th><th>Subjudul / Daerah</th><th>Status</th><th>Aksi</th></tr>
+                </thead>
+                <tbody id="schedulesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. PROGRAM VOD -->
+        <section class="tab-panel" id="tab-vod">
+          <div class="card">
+            <div class="card-head">
+              <h3>Video On Demand / Program Unggulan</h3>
+              <button type="button" class="btn-primary" id="addVodBtn">+ Tambah Program VOD</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Thumb</th><th>Judul Program</th><th>Kategori</th><th>Durasi</th><th>Views</th><th>Aksi</th></tr>
+                </thead>
+                <tbody id="vodTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. LIVE RADIO & PODCAST -->
+        <section class="tab-panel" id="tab-radio">
+          <div class="card">
+            <div class="card-head">
+              <h3>Pengaturan Live Radio &amp; Podcast</h3>
+            </div>
+            <form id="radioForm" class="form-grid">
+              <div class="form-group">
+                <label>Judul Kartu Radio</label>
+                <input type="text" name="title" required />
+              </div>
+              <div class="form-group">
+                <label>Penyiar / Host</label>
+                <input type="text" name="host" />
+              </div>
+              <div class="form-group span-2">
+                <label>Subjudul / Nama Program Audio</label>
+                <input type="text" name="subtitle" />
+              </div>
+              <div class="form-group span-2">
+                <label>URL Audio Stream (MP3 / Icecast / Shoutcast — opsional)</label>
+                <input type="text" name="audio_url" placeholder="https://stream-radio-anda.mp3" />
+              </div>
+              <div class="form-group">
+                <label>Jumlah Pendengar</label>
+                <input type="number" name="listeners" min="0" />
+              </div>
+              <div class="form-group checkbox-row">
+                <label class="switch-label">
+                  <input type="checkbox" name="is_live" />
+                  <span>Radio Sedang Mengudara (LIVE)</span>
+                </label>
+              </div>
+              <div class="form-actions span-2">
+                <button type="submit" class="btn-primary">Simpan Pengaturan Radio</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 7. REGIONAL MALUKU -->
+        <section class="tab-panel" id="tab-regions">
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-head"><h3>Tambah Wilayah Maluku</h3></div>
+              <form id="regionForm" class="form-stack">
+                <div class="form-group">
+                  <label>Nama Daerah / Kabupaten / Kota</label>
+                  <input type="text" name="name" placeholder="Contoh: Tual, Maluku Barat Daya" required />
+                </div>
+                <div class="form-group">
+                  <label>Deskripsi Singkat</label>
+                  <textarea name="description" rows="3" placeholder="Profil singkat wilayah..."></textarea>
+                </div>
+                <div class="form-group">
+                  <label>Urutan Tampil</label>
+                  <input type="number" name="sort_order" value="10" />
+                </div>
+                <button type="submit" class="btn-primary">Tambah Wilayah</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>Daftar Wilayah Terdaftar</h3></div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>Wilayah</th><th>Slug</th><th>Aksi</th></tr>
+                  </thead>
+                  <tbody id="regionsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8B. KEAMANAN BERLAPIS & NOTIFIKASI ANTI-HACK -->
+        <section class="tab-panel" id="tab-security">
+          <div class="kpi-grid" id="secKpiGrid"></div>
+
+          <div class="card" style="margin-bottom:20px;">
+            <div class="card-head">
+              <div>
+                <h3>🛡️ Pusat Keamanan Berlapis (6 Lapis Proteksi Database &amp; WAF)</h3>
+                <p class="muted-sub">Melindungi database SQLite dari SQL Injection, XSS, Path Traversal, Brute-Force Login, Akses File Sensitif, &amp; Token Palsu</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn-outline btn-sm" id="secEnableNotifBtn">🔔 Aktifkan Notifikasi Browser</button>
+                <button type="button" class="btn-outline btn-sm" id="secMarkReadBtn">✓ Tandai Semua Dibaca</button>
+                <button type="button" class="btn-danger btn-sm" id="secRevokeSessionsBtn">🔒 Keluarkan Sesi Admin Lain</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Level</th>
+                    <th>Jenis Ancaman</th>
+                    <th>IP Penyerang</th>
+                    <th>Target URL</th>
+                    <th>Detail</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="secAlertsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-head"><h3>🚫 Blokir IP Penyerang (Manual Firewall)</h3></div>
+              <form id="blockIpForm" class="form-stack">
+                <div class="form-group">
+                  <label>Alamat IP Penyerang</label>
+                  <input type="text" name="ip_address" placeholder="Contoh: 103.25.xx.xx" required />
+                </div>
+                <div class="form-group">
+                  <label>Alasan Pemblokiran</label>
+                  <input type="text" name="reason" value="Percobaan peretasan / akses ilegal" />
+                </div>
+                <div class="form-group">
+                  <label>Durasi Blokir (menit — isi 0 untuk permanen)</label>
+                  <input type="number" name="duration_minutes" value="60" min="0" />
+                </div>
+                <button type="submit" class="btn-primary">Blokir IP Sekarang</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>Daftar IP Terblokir Aktif</h3></div>
+              <div class="table-wrap">
+                <table class="data-table compact">
+                  <thead>
+                    <tr><th>Alamat IP</th><th>Alasan</th><th>Berakhir</th><th>Aksi</th></tr>
+                  </thead>
+                  <tbody id="secBlockedIpsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. AKUN ADMIN -->
+        <section class="tab-panel" id="tab-users">
+          <div class="card">
+            <div class="card-head">
+              <h3>Manajemen Pengguna Admin</h3>
+              <button type="button" class="btn-primary" id="addAdminBtn">+ Tambah Admin</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Username</th><th>Nama Lengkap</th><th>Email</th><th>Role</th><th>Status</th><th>Login Terakhir</th><th>Aksi</th></tr>
+                </thead>
+                <tbody id="usersTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. DATABASE EXPLORER & BACKUP -->
+        <section class="tab-panel" id="tab-database">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>SQLite Database Explorer &amp; Backup</h3>
+                <p class="muted-sub" id="dbMetaSummary">Memuat informasi database...</p>
+              </div>
+              <div class="btn-row">
+                <a href="/api/admin/database/export/sql" class="btn-outline">⬇ Download Schema (.sql)</a>
+                <a href="/api/admin/database/export/db" class="btn-primary">⬇ Backup Database (.db)</a>
+              </div>
+            </div>
+
+            <div class="db-tables-grid" id="dbTablesGrid"></div>
+
+            <div class="db-viewer" id="dbViewer" hidden>
+              <div class="card-head" style="margin-top:20px;">
+                <h4 id="dbViewerTitle">Tabel: news</h4>
+                <span class="muted-sub" id="dbViewerCount"></span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table compact" id="dbViewerTable"></table>
+              </div>
+            </div>
+
+            <details class="schema-details">
+              <summary>Lihat Struktur SQL Schema Lengkap (database/schema.sql)</summary>
+              <pre id="dbSchemaCode"></pre>
+            </details>
+          </div>
+        </section>
+
+        <!-- 10. PENGATURAN SITUS -->
+        <section class="tab-panel" id="tab-settings">
+          <div class="card">
+            <div class="card-head"><h3>Pengaturan Umum Website</h3></div>
+            <form id="settingsForm" class="form-grid">
+              <div class="form-group">
+                <label>Nama Website</label>
+                <input type="text" name="site_name" />
+              </div>
+              <div class="form-group">
+                <label>Tagline</label>
+                <input type="text" name="site_tagline" />
+              </div>
+              <div class="form-group">
+                <label>Email Redaksi</label>
+                <input type="email" name="contact_email" />
+              </div>
+              <div class="form-group">
+                <label>Telepon Studio</label>
+                <input type="text" name="contact_phone" />
+              </div>
+              <div class="form-group span-2">
+                <label>Alamat Studio</label>
+                <input type="text" name="studio_address" />
+              </div>
+              <div class="form-group span-2">
+                <label>Deskripsi Tentang Kami</label>
+                <textarea name="about_text" rows="4"></textarea>
+              </div>
+              <div class="form-actions span-2">
+                <button type="submit" class="btn-primary">Simpan Pengaturan Situs</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- CRUD MODAL -->
+  <div class="modal-backdrop" id="crudModal" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="crudModalTitle">Form Data</h3>
+        <button type="button" class="modal-close" id="crudModalClose">&times;</button>
+      </div>
+      <form id="crudModalForm" class="modal-body"></form>
+    </div>
+  </div>
+
+  <script src="/js/webrtc-viewer.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

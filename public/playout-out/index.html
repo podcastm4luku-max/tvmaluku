@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Playout Clean Program OUT (1920x1080) — TV Maluku Online</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js" defer></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000000;
+    }
+    .clean-stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      overflow: hidden;
+    }
+    .clean-media {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <!-- 100% Clean Playout Program Feed for OBS Browser Source & vMix Web Browser Input -->
+  <div class="clean-stage">
+    <img id="cleanPoster" class="clean-media" src="/images/studio-live.jpg" alt="" />
+    <video id="cleanVideo" class="clean-media" autoplay playsinline hidden></video>
+    <iframe id="cleanIframe" class="clean-media" allow="autoplay; encrypted-media" hidden></iframe>
+  </div>
+
+  <script src="/js/webrtc-viewer.js"></script>
+  <script>
+    (() => {
+      const videoEl = document.getElementById('cleanVideo');
+      const posterEl = document.getElementById('cleanPoster');
+      const iframeEl = document.getElementById('cleanIframe');
+      let activeItemId = null;
+      let hls = null;
+      let webrtc = null;
+
+      function extractYt(u) {
+        const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        return m ? m[1] : null;
+      }
+
+      function clearPlayers() {
+        if (hls) { hls.destroy(); hls = null; }
+        if (webrtc) { webrtc.destroy(); webrtc = null; }
+        videoEl.pause();
+        videoEl.hidden = true;
+        iframeEl.hidden = true;
+        iframeEl.src = '';
+      }
+
+      function playItem(item, offsetSec) {
+        clearPlayers();
+        const url = String(item.media_url || '').trim();
+        const type = item.media_type;
+        if (item.thumbnail_url) posterEl.src = item.thumbnail_url;
+
+        if (url.startsWith('webrtc://') && window.TvWebRtcViewer) {
+          const camId = url.replace('webrtc://', '').trim() || 'main';
+          webrtc = window.TvWebRtcViewer.create(camId, videoEl, {
+            muted: false,
+            onStream: () => { videoEl.hidden = false; },
+            onOffline: () => { videoEl.hidden = true; }
+          });
+          return;
+        }
+
+        if (type === 'camera' && url && !url.endsWith('.m3u8') && !url.endsWith('.mp4')) {
+          const sep = url.includes('?') ? '&' : '?';
+          posterEl.src = `${url}${sep}t=${Date.now()}`;
+          return;
+        }
+
+        const ytId = extractYt(url);
+        if (type === 'youtube' || ytId) {
+          iframeEl.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId || url)}?autoplay=1&controls=0&rel=0`;
+          iframeEl.hidden = false;
+          return;
+        }
+
+        if (url && (type === 'hls' || url.endsWith('.m3u8'))) {
+          videoEl.hidden = false;
+          if (window.Hls && window.Hls.isSupported()) {
+            hls = new window.Hls({ enableWorker: true, maxBufferLength: 30, fragLoadingMaxRetry: 12 });
+            hls.loadSource(url);
+            hls.attachMedia(videoEl);
+            hls.on(window.Hls.Events.MANIFEST_PARSED, () => videoEl.play().catch(() => { videoEl.muted = true; videoEl.play().catch(() => {}); }));
+          } else {
+            videoEl.src = url;
+            videoEl.play().catch(() => {});
+          }
+          return;
+        }
+
+        if (url && type === 'mp4') {
+          videoEl.hidden = false;
+          videoEl.src = url;
+          videoEl.onloadedmetadata = () => {
+            if (offsetSec > 1 && videoEl.duration && offsetSec < videoEl.duration - 1) {
+              videoEl.currentTime = offsetSec;
+            }
+          };
+          videoEl.play().catch(() => { videoEl.muted = true; videoEl.play().catch(() => {}); });
+        }
+      }
+
+      async function sync() {
+        try {
+          const r = await fetch('/api/playout/now', { cache: 'no-store' });
+          if (!r.ok) return;
+          const po = await r.json();
+          if (!po.currentItem) return;
+          if (activeItemId !== po.currentItem.id) {
+            activeItemId = po.currentItem.id;
+            playItem(po.currentItem, po.elapsedSec || 0);
+          }
+        } catch {}
+      }
+
+      sync();
+      setInterval(sync, 2500);
+    })();
+  </script>
+</body>
+</html>

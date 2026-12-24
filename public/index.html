@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TV Maluku Online — Televisi Terpercaya Maluku</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:ital,wght@0,400;0,700;0,900;1,400&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+  <!-- Optional HLS.js for real .m3u8 live TV streaming -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js" defer></script>
+</head>
+<body>
+  <!-- TOP NAVIGATION BAR (Navy to Crimson Gradient matching mockup) -->
+  <header class="navbar" id="top">
+    <div class="nav-inner">
+      <a href="#top" class="brand" id="brandLink" aria-label="TV Maluku Online Beranda">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 64 44" width="46" height="32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 10C7.5 14.5 7.5 29.5 12 34" stroke="#E5394F" stroke-width="2.6" stroke-linecap="round" opacity="0.9"/>
+            <path d="M17.5 14.5C14.5 17.8 14.5 26.2 17.5 29.5" stroke="#FF6B7E" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M52 10C56.5 14.5 56.5 29.5 52 34" stroke="#E5394F" stroke-width="2.6" stroke-linecap="round" opacity="0.9"/>
+            <path d="M46.5 14.5C49.5 17.8 49.5 26.2 46.5 29.5" stroke="#FF6B7E" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="32" cy="22" r="14" fill="#D11730" stroke="#FFFFFF" stroke-width="2.4"/>
+            <polygon points="28,15.5 28,28.5 39,22" fill="#FFFFFF"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-title" id="siteName">TV MALUKU<br/>ONLINE</span>
+          <span class="brand-tagline" id="siteTagline">Televisi Terpercaya Maluku</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="navLinks" aria-label="Menu Utama">
+        <a href="#beranda" class="nav-link active" data-nav="beranda">Beranda</a>
+        <a href="/live" class="nav-link" data-nav="live">Live Streaming</a>
+        <a href="#berita-section" class="nav-link" data-nav="berita">Berita</a>
+        <a href="#vod-section" class="nav-link" data-nav="program">Program TV</a>
+        <a href="#berita-section" class="nav-link" data-nav="budaya" data-filter-cat="Budaya">Budaya &amp; Wisata</a>
+
+        <div class="nav-dropdown">
+          <button type="button" class="nav-link nav-region-btn" id="regionDropdownBtn" aria-expanded="false">
+            <span class="nav-region-top">Daerah</span>
+            <span class="nav-region-sub">Ambon, Ternate, Seram, Banda, Kei</span>
+          </button>
+          <div class="dropdown-menu" id="regionDropdownMenu"></div>
+        </div>
+
+        <a href="#tentang-modal" class="nav-link" id="aboutNavBtn">Tentang Kami</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="icon-btn" id="searchToggleBtn" title="Cari Berita & Program" aria-label="Cari">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7.5"></circle>
+            <line x1="20.5" y1="20.5" x2="16.4" y2="16.4"></line>
+          </svg>
+        </button>
+
+        <div class="live-cta-pill">
+          <button type="button" class="live-cta-btn" id="watchLiveBtn">
+            <span class="pulse-dot"></span> LIVE STREAMING
+          </button>
+          <a href="/admin" class="live-cta-sub">Masuk / Admin CMS</a>
+        </div>
+
+        <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Buka Menu">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Expandable Search Bar -->
+    <div class="search-drawer" id="searchDrawer" hidden>
+      <div class="search-drawer-inner">
+        <input type="search" id="globalSearchInput" placeholder="Cari berita Maluku, budaya, wisata, program TV, atau daerah..." autocomplete="off" />
+        <button type="button" class="btn-search-go" id="globalSearchSubmit">Cari</button>
+        <button type="button" class="btn-search-close" id="globalSearchClose" aria-label="Tutup">&times;</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN PAGE CONTENT -->
+  <main class="page-wrapper" id="beranda">
+    <div class="main-grid">
+      <!-- LEFT PRIMARY COLUMN -->
+      <div class="col-primary">
+        <!-- INLINE EDITORIAL ARTICLE READER (muncul di dalam dashboard halaman utama saat berita diklik) -->
+        <article class="article-reader-card" id="articleReaderSection" hidden>
+          <div class="ar-topbar">
+            <button type="button" class="ar-back-btn" id="arBackHomeBtn">
+              &larr; Kembali ke Depan
+            </button>
+            <div class="ar-meta-right">
+              <span class="ar-cat-badge" id="arCategory">Ambon</span>
+              <span class="ar-time-wit" id="arTimeWit">09.13 WIT</span>
+            </div>
+          </div>
+
+          <h1 class="ar-title" id="arTitle"></h1>
+
+          <div class="ar-byline" id="arByline"></div>
+
+          <div class="ar-share-bar">
+            <span class="ar-share-label">Bagikan:</span>
+            <a href="#" target="_blank" rel="noopener" class="ar-share-btn wa" id="arShareWa">WhatsApp</a>
+            <a href="#" target="_blank" rel="noopener" class="ar-share-btn fb" id="arShareFb">Facebook</a>
+            <a href="#" target="_blank" rel="noopener" class="ar-share-btn x" id="arShareX">X</a>
+            <button type="button" class="ar-share-btn copy" id="arShareCopy">Salin Link</button>
+          </div>
+
+          <figure class="ar-figure">
+            <img id="arHeroImg" src="" alt="" />
+            <figcaption class="ar-caption" id="arCaption" hidden></figcaption>
+          </figure>
+
+          <div class="ar-content" id="arContent"></div>
+
+          <div class="ar-footer-sign" id="arFooterSign">(Redaksi TV Maluku Online)</div>
+
+          <div class="ar-bottom-nav">
+            <button type="button" class="ar-back-btn" id="arBackHomeBtnBottom">&larr; Kembali ke Depan</button>
+          </div>
+
+          <div class="ar-related-wrap" id="arRelatedWrap">
+            <div class="section-title-wrap" style="margin-bottom:12px;">
+              <span class="accent-bar"></span>
+              <h3 class="section-heading" style="font-size:15px;">BERITA LAINNYA</h3>
+            </div>
+            <div class="ar-related-grid" id="arRelatedGrid"></div>
+          </div>
+        </article>
+
+        <!-- INLINE VIDEO ON DEMAND PLAYER & ARCHIVE (muncul di dalam dashboard halaman utama saat VOD diklik) -->
+        <section class="article-reader-card" id="vodReaderSection" hidden>
+          <div class="ar-topbar">
+            <button type="button" class="ar-back-btn" id="vodBackHomeBtn">
+              &larr; Kembali ke Depan
+            </button>
+            <div class="ar-meta-right">
+              <span class="ar-cat-badge" id="vodInlineCat">Program TV</span>
+              <span class="ar-time-wit" id="vodInlineDur">00:00</span>
+            </div>
+          </div>
+
+          <div class="vod-inline-stage" id="vodInlineStage"></div>
+
+          <h1 class="ar-title" id="vodInlineTitle" style="margin-top:18px;"></h1>
+          <div class="ar-byline" id="vodInlineMeta"></div>
+          <p class="vod-inline-desc" id="vodInlineDesc"></p>
+
+          <div class="ar-share-bar">
+            <span class="ar-share-label">Bagikan Video:</span>
+            <a href="#" target="_blank" rel="noopener" class="ar-share-btn wa" id="vodShareWa">WhatsApp</a>
+            <a href="#" target="_blank" rel="noopener" class="ar-share-btn fb" id="vodShareFb">Facebook</a>
+            <button type="button" class="ar-share-btn copy" id="vodShareCopy">Salin Link</button>
+          </div>
+
+          <div class="ar-related-wrap" style="margin-top:8px;padding-top:16px;border-top:none;">
+            <div class="section-title-wrap" style="margin-bottom:14px;">
+              <span class="accent-bar"></span>
+              <h3 class="section-heading" style="font-size:15px;">SEMUA VIDEO ON DEMAND &amp; SIARAN ULANG</h3>
+            </div>
+            <div class="vod-archive-grid" id="vodArchiveGrid"></div>
+          </div>
+        </section>
+
+        <!-- HERO LIVE VIDEO PLAYER -->
+        <section class="hero-player-card" id="live-section" aria-label="Siaran Langsung TV Maluku Online">
+          <div class="video-stage" id="videoStage">
+            <!-- Poster / Studio Backdrop -->
+            <img src="/images/studio-live.jpg" alt="Siaran Langsung TV Maluku Online" class="video-poster" id="livePoster" />
+            <!-- Real HTML5 Video Element (HLS / MP4) -->
+            <video id="liveVideoEl" class="video-element" playsinline controls hidden></video>
+            <!-- Real YouTube Iframe -->
+            <iframe id="liveIframeEl" class="video-element" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen hidden></iframe>
+
+            <!-- Studio Brand Watermark (subtle left) -->
+            <div class="studio-watermark" id="studioWatermark">
+              <span>TV MALUKU</span>
+              <span>ONLINE</span>
+            </div>
+
+            <!-- Top-left LIVE Badge -->
+            <div class="live-top-bar">
+              <div class="live-badge-pill" id="liveBadgePill">
+                <span class="live-dot"></span>
+                <span id="liveStatusLabel">LIVE</span>
+              </div>
+              <div class="live-viewer-pill" title="Penonton sedang menyaksikan">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 5C7 5 2.73 8.11 1 12.5 2.73 16.89 7 20 12 20s9.27-3.11 11-7.5C21.27 8.11 17 5 12 5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+                <span id="liveViewerCount">1.428</span>
+              </div>
+            </div>
+
+            <!-- Center Play Button Overlay -->
+            <button type="button" class="hero-play-btn" id="heroPlayBtn" aria-label="Putar Siaran Langsung">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="#FFFFFF">
+                <polygon points="8,5 19,12 8,19"></polygon>
+              </svg>
+            </button>
+
+            <!-- Live Simulation Controls Bar (shown while simulated broadcast is active) -->
+            <div class="sim-controls-bar" id="simControlsBar" hidden>
+              <button type="button" class="sim-ctrl-btn" id="simPauseBtn" title="Jeda / Putar">❚❚</button>
+              <span class="sim-live-indicator"><span class="live-dot"></span> ON AIR • HD 1080p</span>
+              <span class="sim-clock" id="simClock">WIT --:--:--</span>
+              <div class="sim-spacer"></div>
+              <button type="button" class="sim-ctrl-btn" id="simMuteBtn" title="Suara Studio">🔊</button>
+              <button type="button" class="sim-ctrl-btn" id="simFullscreenBtn" title="Layar Penuh">⛶</button>
+            </div>
+
+            <!-- Bottom News Lower-Third Ticker -->
+            <div class="lower-third" id="lowerThird">
+              <div class="lower-third-brand" id="tickerLabel">TV MALUKU ONLINE</div>
+              <div class="lower-third-bar">
+                <div class="ticker-track">
+                  <span class="ticker-text" id="tickerText">SEPUTAR MALUKU: PEMBANGUNAN INFRASTRUKTUR MARITIM DI KEPULAUAN MALUKU</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- BERITA TERBARU & POPULER -->
+        <section class="news-section" id="berita-section">
+          <div class="section-header">
+            <div class="section-title-wrap">
+              <span class="accent-bar"></span>
+              <h2 class="section-heading">BERITA TERBARU &amp; POPULER</h2>
+            </div>
+
+            <div class="news-filter-pills" id="newsCategoryFilters">
+              <button type="button" class="cat-pill active" data-cat="Semua">Semua</button>
+              <button type="button" class="cat-pill" data-cat="Budaya">Budaya</button>
+              <button type="button" class="cat-pill" data-cat="Ekonomi">Ekonomi</button>
+              <button type="button" class="cat-pill" data-cat="Wisata">Wisata</button>
+              <button type="button" class="cat-pill" data-cat="Pemerintahan">Pemerintahan</button>
+            </div>
+          </div>
+
+          <div class="active-filter-banner" id="activeFilterBanner" hidden>
+            <span id="activeFilterText">Menampilkan filter</span>
+            <button type="button" id="clearFilterBtn">Tampilkan Semua</button>
+          </div>
+
+          <!-- 4-Column News Grid (Row 2 col 4 includes LIVE RADIO & PODCAST card matching mockup) -->
+          <div class="news-grid" id="newsGrid">
+            <!-- Populated dynamically from SQLite API -->
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT SIDEBAR COLUMN -->
+      <aside class="col-sidebar">
+        <!-- SEDANG TAYANG / JADWAL HARI INI -->
+        <section class="sidebar-card" id="jadwal-section">
+          <div class="sidebar-card-header">
+            <h2 class="sidebar-title">Sedang Tayang / Jadwal Hari Ini</h2>
+            <span class="wit-badge" id="witBadge">WIT</span>
+          </div>
+          <div class="schedule-list" id="scheduleList">
+            <!-- Populated dynamically -->
+          </div>
+        </section>
+
+        <!-- VIDEO ON DEMAND / PROGRAM UNGGULAN -->
+        <section class="sidebar-card" id="vod-section">
+          <div class="sidebar-card-header">
+            <h2 class="sidebar-title uppercase">VIDEO ON DEMAND / PROGRAM UNGGULAN</h2>
+          </div>
+
+          <!-- Kotak Pemutar Video khusus di dalam VIDEO ON DEMAND (tidak mengganggu Live Streaming utama) -->
+          <div class="vod-box-player" id="vodSidebarPlayer" hidden>
+            <div class="vod-box-screen" id="vodSidebarScreen"></div>
+            <div class="vod-box-meta">
+              <div class="vod-box-meta-top">
+                <span class="vod-cat-badge" id="vodSidebarCat">Program TV</span>
+                <span class="vod-dur-badge" id="vodSidebarDur">00:00</span>
+                <button type="button" class="vod-box-close" id="vodSidebarClose" title="Tutup Pemutar VOD">&times;</button>
+              </div>
+              <div class="vod-box-title" id="vodSidebarTitle"></div>
+              <div class="vod-box-desc" id="vodSidebarDesc"></div>
+            </div>
+          </div>
+
+          <div class="vod-grid" id="vodGrid">
+            <!-- Populated dynamically -->
+          </div>
+          <button type="button" class="vod-more-btn" id="vodToggleAllBtn" hidden>Tampilkan Semua Video</button>
+        </section>
+
+        <!-- REGIONAL MALUKU -->
+        <section class="sidebar-card" id="regional-section">
+          <div class="sidebar-card-header">
+            <h2 class="sidebar-title uppercase">REGIONAL MALUKU</h2>
+          </div>
+          <div class="region-pills" id="regionPills">
+            <!-- Populated dynamically -->
+          </div>
+          <p class="region-desc" id="regionDesc">Pilih wilayah untuk melihat berita dan liputan khusus daerah Maluku.</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand-col">
+        <div class="footer-logo-row">
+          <span class="footer-dot"></span>
+          <strong>TV MALUKU ONLINE</strong>
+        </div>
+        <p id="footerAbout">Portal siaran televisi digital, live streaming berita, budaya, pariwisata, dan informasi daerah terpercaya untuk masyarakat Maluku.</p>
+      </div>
+      <div class="footer-meta-col">
+        <div><strong>Redaksi &amp; Studio:</strong> <span id="footerAddress">Jl. Pattimura No. 28, Kota Ambon, Provinsi Maluku</span></div>
+        <div><strong>Kontak:</strong> <span id="footerContact">redaksi@tvmalukuonline.com • (0911) 354-8890</span></div>
+        <div class="footer-links">
+          <a href="/admin" class="footer-admin-link">Panel Admin &amp; Database CMS &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- NEWS READER MODAL -->
+  <div class="modal-backdrop" id="newsModal" hidden>
+    <div class="modal-dialog modal-news" role="dialog" aria-modal="true" aria-labelledby="newsModalTitle">
+      <button type="button" class="modal-close" data-close-modal="newsModal" aria-label="Tutup">&times;</button>
+      <div class="news-modal-hero">
+        <img id="newsModalImg" src="" alt="" />
+        <span class="news-modal-cat" id="newsModalCat">Budaya</span>
+      </div>
+      <div class="news-modal-caption" id="newsModalCaption" hidden></div>
+      <div class="news-modal-body">
+        <div class="news-modal-meta" id="newsModalMeta"></div>
+        <h2 id="newsModalTitle"></h2>
+        <div class="news-modal-content" id="newsModalContent"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VOD PLAYER MODAL -->
+  <div class="modal-backdrop" id="vodModal" hidden>
+    <div class="modal-dialog modal-vod" role="dialog" aria-modal="true" aria-labelledby="vodModalTitle">
+      <button type="button" class="modal-close" data-close-modal="vodModal" aria-label="Tutup">&times;</button>
+      <div class="vod-player-box" id="vodPlayerBox"></div>
+      <div class="vod-modal-info">
+        <div class="vod-modal-badges">
+          <span class="vod-cat-badge" id="vodModalCat"></span>
+          <span class="vod-dur-badge" id="vodModalDur"></span>
+          <span class="vod-views-badge" id="vodModalViews"></span>
+        </div>
+        <h3 id="vodModalTitle"></h3>
+        <p id="vodModalDesc"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ABOUT MODAL -->
+  <div class="modal-backdrop" id="aboutModal" hidden>
+    <div class="modal-dialog modal-about" role="dialog" aria-modal="true">
+      <button type="button" class="modal-close" data-close-modal="aboutModal" aria-label="Tutup">&times;</button>
+      <div class="about-header">
+        <h3>Tentang TV Maluku Online</h3>
+        <p class="about-sub">Televisi Terpercaya Maluku • Siaran Digital 24 Jam</p>
+      </div>
+      <div class="about-body">
+        <p id="aboutModalText"></p>
+        <div class="about-info-grid">
+          <div class="about-info-item">
+            <span>Alamat Studio</span>
+            <strong id="aboutModalAddress"></strong>
+          </div>
+          <div class="about-info-item">
+            <span>Email Redaksi</span>
+            <strong id="aboutModalEmail"></strong>
+          </div>
+          <div class="about-info-item">
+            <span>Telepon Studio</span>
+            <strong id="aboutModalPhone"></strong>
+          </div>
+        </div>
+        <div class="about-actions">
+          <a href="/admin" class="btn-primary-red">Masuk ke Admin Dashboard</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Audio element for real Radio Stream -->
+  <audio id="radioAudioEl" preload="none"></audio>
+
+  <script src="/js/webrtc-viewer.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

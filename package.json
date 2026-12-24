@@ -1,0 +1,17 @@
+{
+  "name": "tv-maluku-online",
+  "version": "1.0.0",
+  "description": "Website TV Maluku Online lengkap dengan Live Streaming, Berita, Jadwal, VOD, Radio, dan Database Admin",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "dev": "node --no-warnings --watch server.js",
+    "init-db": "node --no-warnings database/init.js"
+  },
+  "dependencies": {
+    "cloudflared": "^0.9.0",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1",
+    "node-media-server": "^2.6.3"
+  }
+}

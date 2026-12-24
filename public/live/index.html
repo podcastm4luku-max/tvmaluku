@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Streaming TV Digital Full Layar — TV Maluku Online</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/live.css" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js" defer></script>
+</head>
+<body>
+  <main class="tv-fullscreen-stage" id="tvStage">
+    <!-- Full-bleed TV Visual Layer (100% Viewport) -->
+    <img src="/images/studio-live.jpg" alt="Siaran Langsung TV Maluku Online" class="tv-media tv-poster" id="tvPoster" />
+    <video id="tvVideo" class="tv-media" playsinline autoplay hidden></video>
+    <iframe id="tvIframe" class="tv-media" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
+
+    <!-- Subtle Vignette for Crisp TV Broadcast Readability -->
+    <div class="tv-vignette" aria-hidden="true"></div>
+
+    <!-- TOP BAR: KOTAK KEMBALI KE MENU UTAMA + LIVE TV INFO -->
+    <header class="tv-top-hud" id="tvTopHud">
+      <!-- Kotak Kembali ke Menu Utama (selalu mudah diakses) -->
+      <a href="/" class="back-home-box" id="backHomeBox" title="Kembali ke Menu Utama (Esc)">
+        <span class="back-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </span>
+        <span class="back-label">Kembali ke Menu Utama</span>
+      </a>
+
+      <!-- Center/Left Broadcast Channel Identity -->
+      <div class="tv-live-status">
+        <span class="tv-live-badge" id="tvLiveBadge">
+          <span class="tv-dot"></span>
+          <span id="tvLiveText">LIVE TV DIGITAL</span>
+        </span>
+      </div>
+
+      <!-- Right: TV Channel Bug / Clock / Viewers -->
+      <div class="tv-channel-bug">
+        <div class="tv-logo-mini">
+          <span class="tv-logo-play">▶</span>
+          <div>
+            <div class="tv-logo-name">TV MALUKU ONLINE</div>
+            <div class="tv-logo-meta">
+              <span id="tvClock">WIT --:--:--</span>
+              <span>•</span>
+              <span id="tvViewers">1.428</span> penonton
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Center Play/Unmute Prompt (only shown if paused or browser blocks autoplay audio) -->
+    <button type="button" class="tv-center-btn" id="tvCenterBtn" hidden aria-label="Putar Siaran">
+      <svg viewBox="0 0 24 24" width="40" height="40" fill="#FFFFFF"><polygon points="8,5 20,12 8,19"></polygon></svg>
+    </button>
+
+    <!-- TV DIGITAL FLOATING CONTROLS (auto-fade when idle, appear on mouse/remote) -->
+    <div class="tv-controls-hud" id="tvControlsHud">
+      <div class="tv-controls-bar">
+        <button type="button" class="tv-ctrl-btn" id="btnPlayPause" title="Putar / Jeda (Spasi)">❚❚ Jeda</button>
+        <button type="button" class="tv-ctrl-btn" id="btnMute" title="Suara (M)">🔊 Suara</button>
+        <button type="button" class="tv-ctrl-btn" id="btnFitMode" title="Mode Layar Gambar">🖥 Penuh (Cover)</button>
+        <button type="button" class="tv-ctrl-btn" id="btnToggleTicker" title="Tampilkan/Sembunyikan Berita Berjalan (T)">📰 Ticker: ON</button>
+        <button type="button" class="tv-ctrl-btn" id="btnScheduleDrawer" title="Jadwal Siaran Hari Ini">🕒 Jadwal</button>
+        <a href="/camera?pin=123456" class="tv-ctrl-btn" title="Mode Reporter Live Streaming HD">🎥 Go Live Reporter</a>
+        <div class="tv-ctrl-spacer"></div>
+        <span class="tv-quality-chip">HD 1080p • DVB-IP</span>
+        <button type="button" class="tv-ctrl-btn primary" id="btnFullscreen" title="Mode Fullscreen TV (F)">⛶ Layar Penuh</button>
+      </div>
+    </div>
+
+    <!-- BOTTOM LOWER-THIRD RUNNING TEXT TICKER -->
+    <footer class="tv-lower-third" id="tvLowerThird">
+      <div class="tv-ticker-brand" id="tvTickerLabel">TV MALUKU ONLINE</div>
+      <div class="tv-ticker-bar">
+        <div class="tv-ticker-track">
+          <span class="tv-ticker-text" id="tvTickerText">SEPUTAR MALUKU: PEMBANGUNAN INFRASTRUKTUR MARITIM DI KEPULAUAN MALUKU</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- SLIDE-OUT SCHEDULE OVERLAY (EPG TV Digital) -->
+    <aside class="tv-epg-drawer" id="tvEpgDrawer" hidden>
+      <div class="tv-epg-head">
+        <h3>Jadwal Tayang Hari Ini</h3>
+        <button type="button" class="tv-epg-close" id="tvEpgClose" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="tv-epg-list" id="tvEpgList"></div>
+    </aside>
+  </main>
+
+  <script src="/js/webrtc-viewer.js"></script>
+  <script src="/js/live.js"></script>
+</body>
+</html>
