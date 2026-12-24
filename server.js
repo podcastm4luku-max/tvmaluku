@@ -339,6 +339,13 @@ app.use('/live-hls', (req, res, next) => {
   next();
 });
 
+// Allow cPanel AutoSSL / Let's Encrypt HTTP DCV validation files (.well-known) to pass cleanly
+app.use('/.well-known', express.static(path.join(__dirname, '.well-known'), { dotfiles: 'allow' }));
+const cpanelDocRootWellKnown = path.join(os.homedir(), 'public_html', 'tv.maluku.detikambon.com', '.well-known');
+if (fs.existsSync(path.dirname(cpanelDocRootWellKnown))) {
+  app.use('/.well-known', express.static(cpanelDocRootWellKnown, { dotfiles: 'allow' }));
+}
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ------------------------------------------------------------
@@ -3514,15 +3521,23 @@ app.use((err, _req, res, _next) => {
   res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
 });
 
+const isHostedEnvironment =
+  process.env.NODE_ENV === 'production' ||
+  !!process.env.PASSENGER_APP_ENV ||
+  !!process.env.IN_PASSENGER ||
+  !!process.env.LSNODE_ROOT ||
+  !!process.env.PUBLIC_BASE_URL ||
+  __dirname.startsWith('/home/');
+
 const server = app.listen(PORT, () => {
   console.log(`TV Maluku Online server aktif di http://localhost:${PORT}`);
   console.log(`Admin Dashboard aktif di     http://localhost:${PORT}/admin`);
-  // Auto-start built-in RTMP Server on port 1935 so vMix & OBS connect immediately without errors!
-  if (!process.env.DISABLE_AUTO_RTMP) {
+  // Auto-start built-in RTMP Server on port 1935 on local studio server (skipped on shared cPanel hosting)
+  if (!process.env.DISABLE_AUTO_RTMP && !isHostedEnvironment) {
     startRtmpIngest('vmix', 'Live Studio vMix / OBS');
   }
-  // Automatically spin up HTTPS Internet Tunnel in background (unless hosted via PUBLIC_BASE_URL or DISABLE_AUTO_TUNNEL=1)
-  if (!process.env.DISABLE_AUTO_TUNNEL && !process.env.PUBLIC_BASE_URL) {
+  // Automatically spin up HTTPS Internet Tunnel on local studio server (skipped when hosted on public domain)
+  if (!process.env.DISABLE_AUTO_TUNNEL && !isHostedEnvironment) {
     startPublicHttpsTunnel().catch(() => {});
   }
 });
