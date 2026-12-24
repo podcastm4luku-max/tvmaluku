@@ -1809,11 +1809,11 @@
     cameraInfoInFlight = true;
     try {
       const info = await api('/api/admin/camera/info');
-      const lanUrl = (info.lanUrls && info.lanUrls[0]) || `${window.location.origin}/camera?pin=${info.pin}`;
+      const lanUrl = (info.lanUrls && info.lanUrls[0]) || `${window.location.origin}/vmix-mobile/?pin=${info.pin}`;
       const lanEl = $('#poCamLanUrl');
       if (lanEl) lanEl.textContent = lanUrl;
       const openLink = $('#poCamOpenLink');
-      if (openLink) openLink.href = `/camera?pin=${encodeURIComponent(info.pin)}`;
+      if (openLink) openLink.href = `/vmix-mobile/?pin=${encodeURIComponent(info.pin)}`;
 
       const pt = info.publicTunnel || {};
       const pubEl = $('#poCamPublicUrl');
@@ -1853,7 +1853,12 @@
         }
 
         if (info.mode === 'webrtc' && window.TvWebRtcViewer && previewVideo) {
-          const camId = info.activeCamId || 'main';
+          const camId = info.activeCamId || 'vmix-hp';
+          if (previewImg && !previewImg.hidden) {
+            const snapBase = info.snapshotUrl || `/api/camera/snapshot.jpg?cam=${encodeURIComponent(camId)}`;
+            const sep = snapBase.includes('?') ? '&' : '?';
+            previewImg.src = `${snapBase}${sep}t=${Date.now()}`;
+          }
           if (!adminWebRtcPreview || adminWebRtcPreview.camId !== camId) {
             stopAdminWebRtcPreview();
             adminWebRtcPreview = window.TvWebRtcViewer.create(camId, previewVideo, {
@@ -1893,7 +1898,7 @@
         pubEl.style.color = '#b91c1c';
       }
       if (lanEl && lanEl.textContent.includes('Memuat')) {
-        lanEl.textContent = `${window.location.origin}/camera?pin=123456`;
+        lanEl.textContent = `${window.location.origin}/vmix-mobile/?pin=123456`;
       }
     } finally {
       cameraInfoInFlight = false;

@@ -1941,11 +1941,11 @@ function getLanCameraUrls() {
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] || []) {
       if (net.family === 'IPv4' && !net.internal) {
-        urls.push(`http://${net.address}:${PORT}/camera?pin=${pin}`);
+        urls.push(`http://${net.address}:${PORT}/vmix-mobile/?pin=${pin}`);
       }
     }
   }
-  urls.push(`http://localhost:${PORT}/camera?pin=${pin}`);
+  urls.push(`http://localhost:${PORT}/vmix-mobile/?pin=${pin}`);
   return urls;
 }
 
@@ -2184,7 +2184,11 @@ function getActiveCameraSummary() {
     }
   }
   const list = Array.from(byId.values());
-  const active = list.find((c) => c.live && c.mode === 'webrtc') || list.find((c) => c.live) || list[0];
+  const active =
+    list.find((c) => c.live && c.id === 'vmix-hp') ||
+    list.find((c) => c.live && c.mode === 'webrtc') ||
+    list.find((c) => c.live) ||
+    list[0];
   return { active, list };
 }
 
@@ -2587,17 +2591,17 @@ app.get('/api/admin/camera/info', requireAdmin, (req, res) => {
   const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
   const isHostedDomain = reqHost && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(reqHost);
   const effectivePublicBase = configuredPublicBase || publicTunnel.url || (isHostedDomain ? `${reqProto}://${reqHost}` : '');
-  const publicCameraUrl = effectivePublicBase ? `${effectivePublicBase}/camera?pin=${pin}` : '';
+  const publicCameraUrl = effectivePublicBase ? `${effectivePublicBase}/vmix-mobile/?pin=${pin}` : '';
   const publicSiteUrl = effectivePublicBase || '';
   const effectiveStatus = effectivePublicBase ? 'online' : publicTunnel.status;
   res.json({
     live: active ? active.live : false,
     mode: active ? active.mode : 'webrtc',
     resolution: active ? active.resolution : '720p HD',
-    label: active ? active.label : 'Kamera HP Reporter',
+    label: active ? active.label : 'vMix Mobile HP',
     fps: active ? active.fps : 0,
     viewers: active ? active.viewers : 0,
-    activeCamId: active ? active.id : 'main',
+    activeCamId: active ? active.id : 'vmix-hp',
     cameras: list,
     pin,
     publicTunnel: {
@@ -2607,7 +2611,8 @@ app.get('/api/admin/camera/info', requireAdmin, (req, res) => {
       error: effectivePublicBase ? '' : publicTunnel.error
     },
     lanUrls: isHostedDomain && publicCameraUrl ? [publicCameraUrl] : getLanCameraUrls(),
-    streamUrl: active ? active.streamUrl : 'webrtc://main'
+    streamUrl: active ? active.streamUrl : 'webrtc://vmix-hp',
+    snapshotUrl: active ? active.snapshotUrl : '/api/camera/snapshot.jpg?cam=vmix-hp'
   });
 });
 
@@ -2619,7 +2624,7 @@ app.post('/api/admin/camera/tunnel/start', requireAdmin, async (req, res) => {
       return res.json({
         status: 'online',
         baseUrl: configuredPublicBase,
-        cameraUrl: `${configuredPublicBase}/camera?pin=${pin}`
+        cameraUrl: `${configuredPublicBase}/vmix-mobile/?pin=${pin}`
       });
     }
     stopPublicHttpsTunnel();
@@ -2627,11 +2632,11 @@ app.post('/api/admin/camera/tunnel/start', requireAdmin, async (req, res) => {
     if (!url) {
       return res.status(500).json({ error: publicTunnel.error || 'Gagal membuat link HTTPS publik.' });
     }
-    logActivity(req.admin, 'TUNNEL_START', 'site_settings', `Link Kamera HP Internet aktif: ${url}`);
+    logActivity(req.admin, 'TUNNEL_START', 'site_settings', `Link vMix Mobile Internet aktif: ${url}`);
     res.json({
       status: publicTunnel.status,
       baseUrl: url,
-      cameraUrl: `${url}/camera?pin=${pin}`
+      cameraUrl: `${url}/vmix-mobile/?pin=${pin}`
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2735,9 +2740,10 @@ app.post('/api/admin/playout/camera-input', requireAdmin, (req, res) => {
   try {
     const { title, stream_url, duration_sec, play_now } = req.body || {};
     const { active } = getActiveCameraSummary();
-    const finalTitle = (title || (active && active.label) || 'Siaran Langsung Kamera HP').trim();
-    const finalUrl = (stream_url || (active && active.streamUrl) || 'webrtc://main').trim();
-    const thumbUrl = (active && active.snapshotUrl) || '/api/camera/snapshot.jpg';
+    const hasLiveActive = active && active.live;
+    const finalTitle = (title || (hasLiveActive && active.label) || 'LIVE vMix Mobile — TV Maluku Online').trim();
+    const finalUrl = (stream_url || (hasLiveActive && active.streamUrl) || 'webrtc://vmix-hp').trim();
+    const thumbUrl = (hasLiveActive && active.snapshotUrl) || '/api/camera/snapshot.jpg?cam=vmix-hp';
     const dur = Math.max(15, parseInt(duration_sec, 10) || 3600);
     const filename = finalUrl.startsWith('webrtc://')
       ? `LIVE_HD_${(slugify(finalTitle) || 'HP').toUpperCase().slice(0, 28)}.live`

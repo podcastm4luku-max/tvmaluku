@@ -8,17 +8,20 @@
     { urls: 'stun:stun.cloudflare.com:3478' }
   ];
 
-  // Saved Studio Config
+  // Saved Studio Config (auto-reads ?pin=... & ?cam=... from Admin Playout / WhatsApp link!)
+  const urlParams = new URLSearchParams(window.location.search);
   const DEFAULT_ORIGIN = window.location.origin.startsWith('http')
     ? window.location.origin
     : 'https://tv.maluku.detikambon.com';
 
   const cfg = {
-    serverUrl: (localStorage.getItem('vmix_m_server') || DEFAULT_ORIGIN).replace(/\/+$/, ''),
-    pin: localStorage.getItem('vmix_m_pin') || '123456',
-    camId: localStorage.getItem('vmix_m_camid') || 'vmix-hp',
+    serverUrl: (urlParams.get('server') || localStorage.getItem('vmix_m_server') || DEFAULT_ORIGIN).replace(/\/+$/, ''),
+    pin: (urlParams.get('pin') || localStorage.getItem('vmix_m_pin') || '123456').trim(),
+    camId: (urlParams.get('cam') || localStorage.getItem('vmix_m_camid') || 'vmix-hp').trim(),
     autoCut: localStorage.getItem('vmix_m_autocut') !== '0'
   };
+  if (urlParams.get('pin')) localStorage.setItem('vmix_m_pin', cfg.pin);
+  if (urlParams.get('cam')) localStorage.setItem('vmix_m_camid', cfg.camId);
 
   // Switcher State
   const state = {
