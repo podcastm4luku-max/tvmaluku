@@ -13,6 +13,13 @@ const NodeMediaServer = require('node-media-server');
 const ENV_FILE_PATH = path.join(__dirname, '.env');
 const ENV_EXAMPLE_PATH = path.join(__dirname, '.env.example');
 const MANAGED_ENV_KEYS = [
+  'APP_NAME',
+  'APP_ENV',
+  'APP_KEY',
+  'APP_DEBUG',
+  'APP_TIMEZONE',
+  'APP_URL',
+  'PLAYOUT_API_TOKEN',
   'NODE_ENV',
   'PORT',
   'TZ',
@@ -26,7 +33,13 @@ const MANAGED_ENV_KEYS = [
   'CAMERA_PIN',
   'RTMP_PORT',
   'DISABLE_AUTO_TUNNEL',
-  'DISABLE_AUTO_RTMP'
+  'DISABLE_AUTO_RTMP',
+  'DB_CONNECTION',
+  'DB_HOST',
+  'DB_PORT',
+  'DB_DATABASE',
+  'DB_USERNAME',
+  'DB_PASSWORD'
 ];
 
 function parseEnvContent(raw) {
@@ -72,6 +85,14 @@ function loadEnvFile() {
   }
 }
 
+function formatEnvValue(val) {
+  const s = String(val ?? '').replace(/[\r\n]+/g, ' ').trim();
+  if (/[\s#"'$`\\!]/.test(s)) {
+    return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  }
+  return s;
+}
+
 function writeEnvFile(values) {
   const existing = fs.existsSync(ENV_FILE_PATH)
     ? parseEnvContent(fs.readFileSync(ENV_FILE_PATH, 'utf8'))
@@ -84,12 +105,29 @@ function writeEnvFile(values) {
       process.env[key] = cleanVal;
     }
   }
+  // Keep paired APP_* and SITE_* env aliases aligned
+  if (merged.PUBLIC_BASE_URL) {
+    merged.APP_URL = merged.PUBLIC_BASE_URL;
+    process.env.APP_URL = merged.PUBLIC_BASE_URL;
+  }
+  if (merged.SITE_NAME) {
+    merged.APP_NAME = merged.SITE_NAME;
+    process.env.APP_NAME = merged.SITE_NAME;
+  }
+  if (merged.TZ) {
+    merged.APP_TIMEZONE = merged.TZ;
+    process.env.APP_TIMEZONE = merged.TZ;
+  }
+  if (merged.NODE_ENV) {
+    merged.APP_ENV = merged.NODE_ENV;
+    process.env.APP_ENV = merged.NODE_ENV;
+  }
   const lines = [
     '# ============================================================',
     '# TV Maluku Online — Environment Configuration (.env)',
     '# Diperbarui otomatis melalui Admin Dashboard',
     '# ============================================================',
-    ...Object.entries(merged).map(([k, v]) => `${k}=${v}`)
+    ...Object.entries(merged).map(([k, v]) => `${k}=${formatEnvValue(v)}`)
   ];
   fs.writeFileSync(ENV_FILE_PATH, `${lines.join('\n')}\n`, 'utf8');
   return merged;
@@ -116,6 +154,13 @@ const {
   slugify,
   logActivity
 } = require('./database/db');
+const {
+  MYSQL_SCHEMA_PATH,
+  testMysqlConnection,
+  syncSqliteToMysql,
+  scheduleMysqlSync,
+  getMysqlStatus
+} = require('./database/mysql-sync');
 
 const app = express();
 app.disable('x-powered-by');
@@ -569,6 +614,13 @@ function requireAdmin(req, res, next) {
   }
   req.admin = session;
   req.sessionToken = token;
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !req.originalUrl.startsWith('/api/admin/env')) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        scheduleMysqlSync(db, 2000);
+      }
+    });
+  }
   next();
 }
 
@@ -3034,6 +3086,13 @@ app.get('/api/admin/env', requireAdmin, (req, res) => {
     const detectedBase = reqHost ? `${reqProto}://${reqHost}` : `http://localhost:${PORT}`;
 
     const envValues = {
+      APP_NAME: process.env.APP_NAME || fileVars.APP_NAME || siteSettings.site_name || 'TV Maluku Online',
+      APP_ENV: process.env.APP_ENV || fileVars.APP_ENV || process.env.NODE_ENV || 'production',
+      APP_KEY: process.env.APP_KEY || fileVars.APP_KEY || 'base64:TVMalukuOnlineSecureKey2026GantiDiHosting=',
+      APP_DEBUG: String(process.env.APP_DEBUG ?? fileVars.APP_DEBUG ?? 'false'),
+      APP_TIMEZONE: process.env.APP_TIMEZONE || fileVars.APP_TIMEZONE || process.env.TZ || 'Asia/Jayapura',
+      APP_URL: process.env.APP_URL || fileVars.APP_URL || process.env.PUBLIC_BASE_URL || detectedBase,
+      PLAYOUT_API_TOKEN: process.env.PLAYOUT_API_TOKEN || fileVars.PLAYOUT_API_TOKEN || 'tvmaluku-ambon-playout-2026',
       NODE_ENV: process.env.NODE_ENV || fileVars.NODE_ENV || 'production',
       PORT: String(process.env.PORT || fileVars.PORT || 3000),
       TZ: process.env.TZ || fileVars.TZ || 'Asia/Jayapura',
@@ -3047,13 +3106,20 @@ app.get('/api/admin/env', requireAdmin, (req, res) => {
       CAMERA_PIN: process.env.CAMERA_PIN || fileVars.CAMERA_PIN || siteSettings.camera_pin || '123456',
       RTMP_PORT: String(process.env.RTMP_PORT || fileVars.RTMP_PORT || 1935),
       DISABLE_AUTO_TUNNEL: String(process.env.DISABLE_AUTO_TUNNEL ?? fileVars.DISABLE_AUTO_TUNNEL ?? (isHostedEnvironment ? '1' : '0')),
-      DISABLE_AUTO_RTMP: String(process.env.DISABLE_AUTO_RTMP ?? fileVars.DISABLE_AUTO_RTMP ?? (isHostedEnvironment ? '1' : '0'))
+      DISABLE_AUTO_RTMP: String(process.env.DISABLE_AUTO_RTMP ?? fileVars.DISABLE_AUTO_RTMP ?? (isHostedEnvironment ? '1' : '0')),
+      DB_CONNECTION: process.env.DB_CONNECTION || fileVars.DB_CONNECTION || 'sqlite',
+      DB_HOST: process.env.DB_HOST || fileVars.DB_HOST || '127.0.0.1',
+      DB_PORT: String(process.env.DB_PORT || fileVars.DB_PORT || 3306),
+      DB_DATABASE: process.env.DB_DATABASE || fileVars.DB_DATABASE || '',
+      DB_USERNAME: process.env.DB_USERNAME || fileVars.DB_USERNAME || '',
+      DB_PASSWORD: process.env.DB_PASSWORD || fileVars.DB_PASSWORD || ''
     };
 
     res.json({
       fileExists,
       envPath: '.env',
       values: envValues,
+      mysqlStatus: getMysqlStatus(),
       runtime: {
         nodeVersion: process.version,
         platform: process.platform,
@@ -3066,7 +3132,7 @@ app.get('/api/admin/env', requireAdmin, (req, res) => {
   }
 });
 
-app.put('/api/admin/env', requireAdmin, (req, res) => {
+app.put('/api/admin/env', requireAdmin, async (req, res) => {
   try {
     const body = req.body || {};
     const saved = writeEnvFile(body);
@@ -3089,11 +3155,54 @@ app.put('/api/admin/env', requireAdmin, (req, res) => {
       }
     }
 
-    logActivity(req.admin, 'UPDATE', 'env_config', 'Memperbarui konfigurasi Environment (.env) & sinkronisasi website');
-    res.json({ ok: true, values: saved });
+    let mysqlSyncResult = null;
+    if (String(saved.DB_CONNECTION || '').toLowerCase() === 'mysql' && saved.DB_DATABASE && saved.DB_USERNAME) {
+      try {
+        mysqlSyncResult = await syncSqliteToMysql(db);
+      } catch (mErr) {
+        mysqlSyncResult = { ok: false, error: mErr.message };
+      }
+    }
+
+    logActivity(req.admin, 'UPDATE', 'env_config', `Memperbarui konfigurasi Environment (.env) [${saved.DB_CONNECTION || 'sqlite'}]`);
+    res.json({ ok: true, values: saved, mysqlSyncResult, mysqlStatus: getMysqlStatus() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+app.post('/api/admin/env/test-mysql', requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const overrideCfg = body.DB_DATABASE
+      ? {
+          enabled: true,
+          host: String(body.DB_HOST || '127.0.0.1').trim(),
+          port: Number(body.DB_PORT || 3306) || 3306,
+          database: String(body.DB_DATABASE || '').trim(),
+          user: String(body.DB_USERNAME || '').trim(),
+          password: String(body.DB_PASSWORD ?? '')
+        }
+      : null;
+
+    const testRes = await testMysqlConnection(overrideCfg);
+    const syncRes = await syncSqliteToMysql(db, overrideCfg ? { ...overrideCfg, enabled: true } : null);
+    logActivity(req.admin, 'MYSQL_SYNC', 'database', `Sinkronisasi MySQL cPanel (${testRes.database}): ${syncRes.tables} tabel, ${syncRes.rows} baris`);
+    res.json({
+      ok: true,
+      version: testRes.version,
+      database: testRes.database,
+      tables: syncRes.tables,
+      rows: syncRes.rows,
+      mysqlStatus: getMysqlStatus()
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Gagal terhubung ke MySQL cPanel.' });
+  }
+});
+
+app.get('/api/admin/database/export/mysql-schema', requireAdmin, (_req, res) => {
+  res.download(MYSQL_SCHEMA_PATH, 'tv_maluku_cpanel_mysql.sql');
 });
 
 // --- DATABASE INSPECTOR & EXPORT ---
@@ -3806,6 +3915,10 @@ app.use((err, _req, res, _next) => {
 const server = app.listen(PORT, () => {
   console.log(`TV Maluku Online server aktif di http://localhost:${PORT}`);
   console.log(`Admin Dashboard aktif di     http://localhost:${PORT}/admin`);
+  // Auto-sync to cPanel MySQL on startup if DB_CONNECTION=mysql is configured in .env
+  if (String(process.env.DB_CONNECTION || '').toLowerCase() === 'mysql' && process.env.DB_DATABASE && process.env.DB_USERNAME) {
+    scheduleMysqlSync(db, 1500);
+  }
   // Auto-start built-in RTMP Server on port 1935 on local studio server (skipped on shared cPanel hosting)
   if (!process.env.DISABLE_AUTO_RTMP && !isHostedEnvironment) {
     startRtmpIngest('vmix', 'Live Studio vMix / OBS');

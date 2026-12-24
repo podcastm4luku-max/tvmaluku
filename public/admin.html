@@ -838,8 +838,45 @@
                   <option value="0">0 — Aktif (PC Lokal)</option>
                 </select>
               </div>
-              <div class="form-actions span-2">
+              <div class="form-group span-2" style="margin-top:8px;padding-top:12px;border-top:1px solid #e2e8f0;">
+                <h4 style="margin:0 0 4px;font-size:14px;color:#0f172a;">🗄️ Koneksi Database cPanel (SQLite / MySQL phpMyAdmin)</h4>
+                <p id="envMysqlStatusText" style="margin:0;font-size:12px;color:#475569;">Default: SQLite aktif otomatis. Untuk menghubungkan ke database MySQL cPanel (phpMyAdmin), ubah ke <strong>mysql</strong> lalu isi nama database, username, dan password dari cPanel.</p>
+              </div>
+              <div class="form-group">
+                <label>Tipe Database (DB_CONNECTION)</label>
+                <select name="DB_CONNECTION">
+                  <option value="sqlite">sqlite — Database SQLite Bawaan (Otomatis)</option>
+                  <option value="mysql">mysql — Database MySQL / MariaDB cPanel (phpMyAdmin)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Token API Playout (PLAYOUT_API_TOKEN)</label>
+                <input type="text" name="PLAYOUT_API_TOKEN" placeholder="tvmaluku-ambon-playout-2026" />
+              </div>
+              <div class="form-group">
+                <label>Host MySQL (DB_HOST)</label>
+                <input type="text" name="DB_HOST" placeholder="127.0.0.1" />
+              </div>
+              <div class="form-group">
+                <label>Port MySQL (DB_PORT)</label>
+                <input type="text" name="DB_PORT" placeholder="3306" />
+              </div>
+              <div class="form-group">
+                <label>Nama Database cPanel (DB_DATABASE)</label>
+                <input type="text" name="DB_DATABASE" placeholder="detx7242_tvmaluku" />
+              </div>
+              <div class="form-group">
+                <label>Username Database cPanel (DB_USERNAME)</label>
+                <input type="text" name="DB_USERNAME" placeholder="detx7242_tvmaluku" />
+              </div>
+              <div class="form-group span-2">
+                <label>Password Database cPanel (DB_PASSWORD)</label>
+                <input type="password" name="DB_PASSWORD" autocomplete="new-password" placeholder="Masukkan password user MySQL cPanel" />
+              </div>
+              <div class="form-actions span-2" style="display:flex;flex-wrap:wrap;gap:10px;">
                 <button type="submit" class="btn-primary">Simpan Data .env &amp; Sinkronkan Website</button>
+                <button type="button" id="btnTestMysqlSync" class="btn-secondary">🗄️ Tes Koneksi &amp; Sinkron ke MySQL cPanel</button>
+                <a href="/api/admin/database/export/mysql-schema" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">⬇ Download Schema MySQL (.sql)</a>
               </div>
             </form>
           </div>

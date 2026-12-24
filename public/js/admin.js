@@ -1607,7 +1607,18 @@
       const meta = $('#envRuntimeMeta');
       if (meta && envData.runtime) {
         const rt = envData.runtime;
-        meta.textContent = `Node ${rt.nodeVersion} • Mode: ${envData.values.NODE_ENV} • ${rt.isHosted ? 'Hosting Produksi' : 'Server Lokal'} • Uptime ${rt.uptimeSec}s`;
+        meta.textContent = `Node ${rt.nodeVersion} • Mode: ${envData.values.NODE_ENV} • DB: ${(envData.values.DB_CONNECTION || 'sqlite').toUpperCase()} • ${rt.isHosted ? 'Hosting Produksi' : 'Server Lokal'} • Uptime ${rt.uptimeSec}s`;
+      }
+      const msEl = $('#envMysqlStatusText');
+      if (msEl && envData.mysqlStatus) {
+        const ms = envData.mysqlStatus;
+        if (ms.enabled && ms.connected) {
+          msEl.innerHTML = `<span style="color:#15803d;font-weight:700;">✅ Terhubung ke MySQL cPanel (${esc(ms.database)} @ ${esc(ms.host)})</span> — ${ms.syncedTables} tabel, ${ms.syncedRows} baris tersinkron.`;
+        } else if (ms.enabled && ms.lastError) {
+          msEl.innerHTML = `<span style="color:#b91c1c;font-weight:700;">⚠️ MySQL belum terhubung (${esc(ms.lastError)})</span> — periksa DB_DATABASE, DB_USERNAME, DB_PASSWORD & Privileges di cPanel.`;
+        } else {
+          msEl.innerHTML = 'Status aktif: <strong>SQLite bawaan (otomatis)</strong>. Untuk menghubungkan ke database MySQL cPanel (phpMyAdmin), ubah <code>DB_CONNECTION</code> ke <strong>mysql</strong> lalu isi kredensial MySQL cPanel dan klik <strong>Simpan Data .env</strong>.';
+        }
       }
     }
   }
@@ -1744,11 +1755,35 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan .env...'; }
     const payload = Object.fromEntries(new FormData(e.target).entries());
     try {
-      await api('/api/admin/env', { method: 'PUT', body: JSON.stringify(payload) });
-      showToast('Data .env berhasil disimpan & disinkronkan ke website!');
+      const res = await api('/api/admin/env', { method: 'PUT', body: JSON.stringify(payload) });
+      if (res.mysqlSyncResult && res.mysqlSyncResult.ok) {
+        showToast(`.env tersimpan & MySQL cPanel tersinkron (${res.mysqlSyncResult.tables} tabel, ${res.mysqlSyncResult.rows} baris)!`);
+      } else if (res.mysqlSyncResult && res.mysqlSyncResult.error) {
+        showToast(`.env tersimpan, namun koneksi MySQL gagal: ${res.mysqlSyncResult.error}`, true);
+      } else {
+        showToast('Data .env berhasil disimpan & disinkronkan ke website!');
+      }
       loadSettings();
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  });
+
+  $('#btnTestMysqlSync')?.addEventListener('click', async () => {
+    const btn = $('#btnTestMysqlSync');
+    const ef = $('#envForm');
+    if (!ef) return;
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Menghubungkan MySQL cPanel...'; }
+    const payload = Object.fromEntries(new FormData(ef).entries());
+    try {
+      const res = await api('/api/admin/env/test-mysql', { method: 'POST', body: JSON.stringify(payload) });
+      showToast(`MySQL cPanel TERHUBUNG (${res.database})! ${res.tables} tabel & ${res.rows} baris berhasil disinkron ke phpMyAdmin.`);
+      loadSettings();
+    } catch (err) {
+      showToast(`Koneksi MySQL gagal: ${err.message}`, true);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = orig; }
     }
