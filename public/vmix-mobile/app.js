@@ -489,7 +489,8 @@
           if (!p.encodings || !p.encodings.length) p.encodings = [{}];
           p.encodings[0].maxBitrate = maxBitrate;
           p.encodings[0].maxFramerate = 30;
-          p.degradationPreference = 'maintain-framerate';
+          // Maintain sharp HD clarity instead of turning blurry/pixelated on weak networks!
+          p.degradationPreference = 'maintain-resolution';
           await sender.setParameters(p);
         } catch {}
       }
@@ -551,9 +552,9 @@
     const q = $('#qualitySelect').value;
     const resLabel = encodeURIComponent(q === '1080' ? '1080p Full HD' : q === '480' ? '480p' : '720p HD');
 
-    thumbCanvas.width = 640;
-    thumbCanvas.height = 360;
-    thumbCtx.drawImage(pgmCanvas, 0, 0, 640, 360);
+    thumbCanvas.width = 854;
+    thumbCanvas.height = 480;
+    thumbCtx.drawImage(pgmCanvas, 0, 0, 854, 480);
     thumbCanvas.toBlob((blob) => {
       fetch(
         apiBase(`/api/webrtc/heartbeat?pin=${encodeURIComponent(cfg.pin)}&cam=${encodeURIComponent(cfg.camId)}&label=${title}&fps=30&res=${resLabel}`),
@@ -565,7 +566,7 @@
       )
         .catch(() => {})
         .finally(() => { heartbeatBusy = false; });
-    }, 'image/jpeg', 0.64);
+    }, 'image/jpeg', 0.78);
   }
 
   async function pollSignals() {

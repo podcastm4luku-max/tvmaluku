@@ -212,8 +212,18 @@
     const changed = state.activePlayoutItemId !== item.id;
     state.activePlayoutItemId = item.id;
 
+    const poster = $('#livePoster');
+    if (poster && !poster.dataset.errBound) {
+      poster.dataset.errBound = '1';
+      poster.onerror = () => {
+        if (!poster.src.endsWith('/images/studio-live.jpg')) {
+          poster.src = '/images/studio-live.jpg';
+        }
+      };
+    }
+
     if (item.media_type === 'camera' && item.media_url && item.media_url.startsWith('webrtc://')) {
-      if (item.thumbnail_url) $('#livePoster').src = item.thumbnail_url;
+      if (item.thumbnail_url && changed) $('#livePoster').src = item.thumbnail_url;
       // Auto-start live HD broadcast on Homepage immediately (on cut-in OR fresh page load!)
       const activeCamId = item.media_url.replace('webrtc://', '').trim() || 'main';
       if (changed || !state.webrtcViewer || state.webrtcViewer.camId !== activeCamId) {
@@ -224,7 +234,7 @@
         const sep = item.media_url.includes('?') ? '&' : '?';
         $('#livePoster').src = `${item.media_url}${sep}t=${Date.now()}`;
       }
-    } else if (item.thumbnail_url) {
+    } else if (item.thumbnail_url && changed) {
       $('#livePoster').src = item.thumbnail_url;
     }
 
@@ -536,6 +546,8 @@
     return windowItems;
   }
 
+  let lastScheduleSig = '';
+
   function renderSchedules() {
     const list = $('#scheduleList');
     const po = state.playout;
@@ -543,6 +555,13 @@
     // If Playout automation is active and has items, monitor Playout database live!
     if (po && po.enabled && Array.isArray(po.upcoming) && po.upcoming.length) {
       const visible = buildPlayoutScheduleWindow(po);
+      const sig = visible
+        .map((p, idx) => `${p.id}|${idx}|${po.status}|${p.scheduled_start}|${p.title}|${p.thumbnail_url}`)
+        .join(';;');
+      if (sig === lastScheduleSig && list.children.length > 0) {
+        return; // Prevent destroying & re-fetching thumbnails every poll on slow networks!
+      }
+      lastScheduleSig = sig;
       list.innerHTML = visible
         .map((p, idx) => {
           const isOnAir = idx === 0 && po.status !== 'STOPPED';
@@ -556,7 +575,7 @@
           const subText = `${p.category || 'Program TV'} • ${formatDurationMMSS(p.duration_sec)}`;
           return `
         <div class="schedule-item ${isOnAir ? 'active' : ''}" data-po-sched-id="${p.id}">
-          <img class="schedule-thumb" src="${esc(p.thumbnail_url || '/images/studio-live.jpg')}" alt="${esc(p.title)}" loading="lazy" />
+          <img class="schedule-thumb" src="${esc(p.thumbnail_url || '/images/studio-live.jpg')}" alt="${esc(p.title)}" onerror="this.onerror=null;this.src='/images/studio-live.jpg';" />
           <div class="schedule-info">
             <div class="schedule-time">
               <span>${esc(timeLabel)}</span>

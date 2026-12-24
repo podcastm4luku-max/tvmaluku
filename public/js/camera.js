@@ -105,7 +105,7 @@
           if (!p.encodings || !p.encodings.length) p.encodings = [{}];
           p.encodings[0].maxBitrate = prof.maxBitrate;
           p.encodings[0].maxFramerate = 30;
-          p.degradationPreference = 'maintain-framerate'; // Keeps smooth 30fps like Facebook Live even on weak 4G!
+          p.degradationPreference = 'maintain-resolution'; // Keep sharp HD picture even when 4G fluctuates!
           await sender.setParameters(p);
         } catch {}
       }
@@ -209,14 +209,14 @@
     };
 
     if (videoEl.readyState >= 2) {
-      const vw = videoEl.videoWidth || 640;
-      const vh = videoEl.videoHeight || 360;
-      const targetW = Math.min(640, vw);
-      const targetH = Math.max(240, Math.round((targetW * vh) / vw));
+      const vw = videoEl.videoWidth || 854;
+      const vh = videoEl.videoHeight || 480;
+      const targetW = Math.min(854, vw);
+      const targetH = Math.max(360, Math.round((targetW * vh) / vw));
       canvasEl.width = targetW;
       canvasEl.height = targetH;
       ctx.drawImage(videoEl, 0, 0, targetW, targetH);
-      canvasEl.toBlob((blob) => postHb(blob), 'image/jpeg', 0.62);
+      canvasEl.toBlob((blob) => postHb(blob), 'image/jpeg', 0.78);
     } else {
       postHb(null);
     }

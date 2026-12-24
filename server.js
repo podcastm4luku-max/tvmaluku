@@ -2648,24 +2648,35 @@ app.post('/api/admin/camera/tunnel/stop', requireAdmin, (_req, res) => {
   res.json({ ok: true, status: 'idle' });
 });
 
-// Latest single frame snapshot (RAM + cross-worker shared /tmp cache)
+// Latest single frame snapshot (RAM + cross-worker shared /tmp cache, always valid image/jpeg!)
 app.get('/api/camera/snapshot.jpg', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const isLivePoll = Boolean(req.query.t);
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', isLivePoll ? 'no-store, no-cache, must-revalidate' : 'public, max-age=3');
   const camId = slugify(req.query.cam || 'main') || 'main';
   const ch = getOrCreateCamChannel(camId);
-  if (ch.latestFrame && (Date.now() - ch.lastFrameAt) < 25000) {
-    res.setHeader('Content-Type', 'image/jpeg');
+  if (ch.latestFrame && (Date.now() - ch.lastFrameAt) < 120000) {
     res.setHeader('X-Live-Frame', '1');
     return res.send(ch.latestFrame);
   }
-  const sharedBuf = readSharedCamFrame(camId, 25000);
+  const sharedBuf = readSharedCamFrame(camId, 120000);
   if (sharedBuf) {
-    res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('X-Live-Frame', '1');
     return res.send(sharedBuf);
   }
+  // If requested cam is offline, try active live broadcaster frame before studio poster
+  const fallbackLive = readSharedCamFrame('main', 60000);
+  if (fallbackLive) {
+    res.setHeader('X-Live-Frame', '1');
+    return res.send(fallbackLive);
+  }
   res.setHeader('X-Live-Frame', '0');
-  res.sendFile(path.join(__dirname, 'public', 'images', 'studio-live.jpg'));
+  const posterPath = path.join(__dirname, 'public', 'images', 'studio-live.jpg');
+  try {
+    return res.send(fs.readFileSync(posterPath));
+  } catch {
+    return res.sendFile(posterPath);
+  }
 });
 
 // Live MJPEG broadcast stream (works natively across Admin, Homepage, and /live TV)

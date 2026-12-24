@@ -2324,7 +2324,7 @@
           vcamCanvas.width = 854;
           vcamCanvas.height = 480;
           vcamCtx.drawImage(vEl, 0, 0, 854, 480);
-          vcamCanvas.toBlob((blob) => postBuf(blob), 'image/jpeg', 0.68);
+          vcamCanvas.toBlob((blob) => postBuf(blob), 'image/jpeg', 0.78);
         } else {
           postBuf(null);
         }

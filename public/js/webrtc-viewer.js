@@ -1,4 +1,5 @@
-// Shared WebRTC 30fps HD Broadcast Viewer (CSF/Shared-Hosting Safe: Batched ICE + Low-Rate Polling + Gentle Fallback)
+// Shared WebRTC 30fps HD Broadcast Viewer
+// Ultra-resilient for weak networks: Zero grey/black screen, instant crisp HD fallback, auto stall-recovery, CSF-safe!
 window.TvWebRtcViewer = (() => {
   const ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -14,10 +15,14 @@ window.TvWebRtcViewer = (() => {
     let lastSignalId = 0;
     let pollTimer = null;
     let webrtcConnected = false;
+    let videoFrameReady = false;
     let fallbackImg = null;
     let fallbackTimer = null;
     let fallbackDelayTimer = null;
     let fallbackLoading = false;
+    let stallWatchTimer = null;
+    let lastVideoTime = -1;
+    let stalledTicks = 0;
     let rejoinCounter = 0;
     let iceQueue = [];
     let iceFlushTimer = null;
@@ -40,14 +45,23 @@ window.TvWebRtcViewer = (() => {
       }).catch(() => {});
     }
 
+    function stopStallWatch() {
+      clearInterval(stallWatchTimer);
+      stallWatchTimer = null;
+      lastVideoTime = -1;
+      stalledTicks = 0;
+    }
+
     function closePeer() {
       clearTimeout(iceFlushTimer);
+      stopStallWatch();
       iceQueue = [];
       if (pc) {
         try { pc.close(); } catch {}
         pc = null;
       }
       webrtcConnected = false;
+      videoFrameReady = false;
     }
 
     function stopFallbackRelay() {
@@ -60,40 +74,99 @@ window.TvWebRtcViewer = (() => {
       fallbackImg = null;
     }
 
+    // Crisp HTTPS Live Frame Relay (ONLY revealed AFTER a real image has loaded — NEVER shows a grey/black box!)
     function startFallbackRelay() {
-      if (destroyed || webrtcConnected || fallbackTimer || !videoEl || !videoEl.parentNode) return;
+      if (destroyed || (webrtcConnected && videoFrameReady) || fallbackTimer || !videoEl || !videoEl.parentNode) return;
       const parent = videoEl.parentNode;
       if (getComputedStyle(parent).position === 'static') {
         parent.style.position = 'relative';
       }
-      fallbackImg = document.createElement('img');
-      fallbackImg.className = 'webrtc-relay-frame';
-      fallbackImg.alt = 'Siaran Langsung TV Maluku Online';
-      fallbackImg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:2;background:#000;pointer-events:none;';
-      parent.appendChild(fallbackImg);
+      if (!fallbackImg) {
+        fallbackImg = document.createElement('img');
+        fallbackImg.className = 'webrtc-relay-frame';
+        fallbackImg.alt = 'Siaran Langsung TV Maluku Online';
+        fallbackImg.hidden = true; // Stay hidden until actual JPEG frame is loaded!
+        fallbackImg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:2;background:transparent;pointer-events:none;';
+        parent.appendChild(fallbackImg);
+      }
 
       let firstFrameShown = false;
       const pullFrame = () => {
-        if (destroyed || webrtcConnected || fallbackLoading || !fallbackImg || document.hidden) return;
+        if (destroyed || (webrtcConnected && videoFrameReady) || fallbackLoading || !fallbackImg || document.hidden) return;
         fallbackLoading = true;
         const loader = new Image();
         const url = `/api/camera/snapshot.jpg?cam=${encodeURIComponent(activeCam)}&t=${Date.now()}`;
+        const loadTimeout = setTimeout(() => { fallbackLoading = false; }, 6000);
         loader.onload = () => {
+          clearTimeout(loadTimeout);
           fallbackLoading = false;
-          if (destroyed || webrtcConnected || !fallbackImg) return;
-          fallbackImg.src = url;
-          if (!firstFrameShown) {
-            firstFrameShown = true;
-            opts.onStream?.(null);
+          if (destroyed || (webrtcConnected && videoFrameReady) || !fallbackImg) return;
+          if (loader.naturalWidth > 0 && loader.naturalHeight > 0) {
+            fallbackImg.src = url;
+            fallbackImg.hidden = false;
+            if (!firstFrameShown) {
+              firstFrameShown = true;
+              opts.onStream?.(null);
+            }
           }
         };
-        loader.onerror = () => { fallbackLoading = false; };
+        loader.onerror = () => {
+          clearTimeout(loadTimeout);
+          fallbackLoading = false;
+        };
         loader.src = url;
       };
 
       pullFrame();
-      // Gentle 2s interval so shared hosting CSF firewall NEVER flags viewer traffic as DDoS!
+      // Gentle 2s interval (keeps last sharp frame visible if network drops, 100% CSF-safe!)
       fallbackTimer = setInterval(pullFrame, 2000);
+    }
+
+    function revealVideoWhenDecoded(stream) {
+      if (destroyed || !videoEl) return;
+      const onRealFrame = () => {
+        if (destroyed || !videoEl || videoEl.srcObject !== stream) return;
+        if (videoEl.videoWidth > 0 && videoEl.readyState >= 2) {
+          videoFrameReady = true;
+          webrtcConnected = true;
+          stopFallbackRelay();
+          opts.onStream?.(stream);
+          startStallWatch(stream);
+        }
+      };
+
+      videoEl.onloadeddata = onRealFrame;
+      videoEl.onplaying = onRealFrame;
+      if (videoEl.videoWidth > 0 && videoEl.readyState >= 2) {
+        onRealFrame();
+      } else {
+        // While waiting for first decoded WebRTC frame on poor network, show crisp HD frame immediately!
+        startFallbackRelay();
+      }
+    }
+
+    // Watch for WebRTC video freezes on poor internet -> seamlessly hold sharp HD frames until WebRTC recovers!
+    function startStallWatch(stream) {
+      stopStallWatch();
+      stallWatchTimer = setInterval(() => {
+        if (destroyed || !videoEl || videoEl.srcObject !== stream || document.hidden) return;
+        const cur = videoEl.currentTime;
+        if (videoEl.readyState < 2 || videoEl.videoWidth === 0 || (lastVideoTime >= 0 && Math.abs(cur - lastVideoTime) < 0.01)) {
+          stalledTicks += 1;
+          if (stalledTicks >= 2) {
+            videoFrameReady = false;
+            startFallbackRelay();
+          }
+        } else {
+          stalledTicks = 0;
+          if (!videoFrameReady) {
+            videoFrameReady = true;
+            stopFallbackRelay();
+            opts.onStream?.(stream);
+          }
+        }
+        lastVideoTime = cur;
+      }, 2000);
     }
 
     async function handleSignalMessage(msg) {
@@ -107,8 +180,6 @@ window.TvWebRtcViewer = (() => {
           if (destroyed) return;
           const stream = trackEv.streams && trackEv.streams[0];
           if (stream && videoEl.srcObject !== stream) {
-            webrtcConnected = true;
-            stopFallbackRelay();
             videoEl.srcObject = stream;
             videoEl.playsInline = true;
             if (opts.muted !== undefined) videoEl.muted = opts.muted;
@@ -116,7 +187,7 @@ window.TvWebRtcViewer = (() => {
               videoEl.muted = true;
               videoEl.play().catch(() => {});
             });
-            opts.onStream?.(stream);
+            revealVideoWhenDecoded(stream);
           }
         };
 
@@ -135,11 +206,9 @@ window.TvWebRtcViewer = (() => {
         pc.oniceconnectionstatechange = () => {
           if (!pc || destroyed) return;
           const st = pc.iceConnectionState;
-          if (st === 'connected' || st === 'completed') {
-            webrtcConnected = true;
-            stopFallbackRelay();
-          } else if (st === 'failed' || st === 'disconnected') {
+          if (st === 'failed' || st === 'disconnected') {
             webrtcConnected = false;
+            videoFrameReady = false;
             startFallbackRelay();
           }
         };
@@ -193,13 +262,15 @@ window.TvWebRtcViewer = (() => {
         if (typeof data.lastId === 'number' && lastSignalId === 0) {
           lastSignalId = Math.max(0, data.lastId - 5);
         }
-        if (data.live && !webrtcConnected) {
-          clearTimeout(fallbackDelayTimer);
-          fallbackDelayTimer = setTimeout(() => {
-            if (!destroyed && !webrtcConnected) startFallbackRelay();
-          }, 4000);
-        }
-      } catch {}
+        // Start crisp HD fallback quickly if WebRTC takes >2s on weak network (zero grey/black screen!)
+        clearTimeout(fallbackDelayTimer);
+        fallbackDelayTimer = setTimeout(() => {
+          if (!destroyed && !(webrtcConnected && videoFrameReady)) startFallbackRelay();
+        }, data.live ? 1800 : 3500);
+      } catch {
+        // Even on network blip, display crisp snapshot so player never stays blank
+        startFallbackRelay();
+      }
     }
 
     async function pollLoop() {
@@ -222,17 +293,16 @@ window.TvWebRtcViewer = (() => {
                 await handleSignalMessage(msg);
               }
             }
-            if (data.live && !webrtcConnected) {
+            if (data.live && !(webrtcConnected && videoFrameReady)) {
               rejoinCounter += 1;
-              if (rejoinCounter === 4 && !fallbackTimer) startFallbackRelay();
+              if (rejoinCounter === 2 && !fallbackTimer) startFallbackRelay();
               if (rejoinCounter % 10 === 0) joinBroadcaster();
             }
           }
         } catch {}
       }
       if (!destroyed) {
-        // Low request rate (1.2s during handshake, 8s once connected) -> 100% CSF-safe!
-        const nextDelay = webrtcConnected ? 8000 : 1200;
+        const nextDelay = (webrtcConnected && videoFrameReady) ? 8000 : 1500;
         pollTimer = setTimeout(pollLoop, nextDelay);
       }
     }
@@ -249,6 +319,8 @@ window.TvWebRtcViewer = (() => {
         stopFallbackRelay();
         closePeer();
         if (videoEl) {
+          videoEl.onloadeddata = null;
+          videoEl.onplaying = null;
           videoEl.srcObject = null;
         }
         fetch('/api/webrtc/signal', {
