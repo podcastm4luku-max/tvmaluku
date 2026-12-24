@@ -4,6 +4,7 @@ node_modules/
 # Environment & secrets
 .env
 .env.*
+!.env.example
 
 # SQLite live database files (initialized automatically on server via database/init.js)
 database/*.db

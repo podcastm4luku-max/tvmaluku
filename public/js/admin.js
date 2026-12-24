@@ -101,6 +101,7 @@
   };
 
   let playoutPollTimer = null;
+  let cameraPollTimer = null;
 
   function switchTab(tab) {
     $$('.sb-link').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -109,23 +110,27 @@
     $('#adminSidebar').classList.remove('open');
 
     clearInterval(playoutPollTimer);
+    clearInterval(cameraPollTimer);
     playoutPollTimer = null;
+    cameraPollTimer = null;
 
     if (tab === 'overview') {
       loadOverview();
-      playoutPollTimer = setInterval(() => loadOverview(true), 5000);
+      playoutPollTimer = setInterval(() => { if (!document.hidden) loadOverview(true); }, 8000);
     }
     if (tab === 'playout') {
       loadPlayout();
       loadCameraBoxInfo();
       playoutPollTimer = setInterval(() => {
-        loadPlayout(true);
-        loadCameraBoxInfo();
-      }, 2000);
+        if (!document.hidden) loadPlayout(true);
+      }, 3500);
+      cameraPollTimer = setInterval(() => {
+        if (!document.hidden) loadCameraBoxInfo();
+      }, 6500);
     }
     if (tab === 'broadcast-io') {
       loadBroadcastIo();
-      playoutPollTimer = setInterval(() => loadBroadcastIo(true), 2500);
+      playoutPollTimer = setInterval(() => { if (!document.hidden) loadBroadcastIo(true); }, 4500);
     }
     if (tab === 'live') loadLive();
     if (tab === 'news') loadNews();
@@ -135,7 +140,7 @@
     if (tab === 'regions') loadRegions();
     if (tab === 'security') {
       loadSecurityCenter();
-      playoutPollTimer = setInterval(() => loadSecurityCenter(true), 5000);
+      playoutPollTimer = setInterval(() => { if (!document.hidden) loadSecurityCenter(true); }, 8000);
     }
     if (tab === 'users') loadUsers();
     if (tab === 'database') loadDatabaseInfo();
@@ -151,21 +156,26 @@
   }
 
   let playoutFetchInFlight = false;
+  let playoutConsecutiveFails = 0;
 
   async function loadPlayout(silent = false) {
     if (silent && playoutFetchInFlight) return;
     playoutFetchInFlight = true;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4500);
+    const timer = setTimeout(() => ctrl.abort(), 12000);
     try {
       const data = await api('/api/admin/playout', { signal: ctrl.signal });
+      playoutConsecutiveFails = 0;
       renderPlayout(data);
     } catch (err) {
+      playoutConsecutiveFails += 1;
       if (silent) {
-        const linkEl = $('#poLinkStatus');
-        if (linkEl) {
-          linkEl.textContent = 'Reconnecting...';
-          linkEl.style.color = '#fb923c';
+        if (playoutConsecutiveFails >= 2) {
+          const linkEl = $('#poLinkStatus');
+          if (linkEl) {
+            linkEl.textContent = 'Reconnecting...';
+            linkEl.style.color = '#fb923c';
+          }
         }
       } else {
         showToast(err.message, true);
@@ -1574,11 +1584,32 @@
 
   // 10. SETTINGS
   async function loadSettings() {
-    const s = await api('/api/admin/settings');
+    const [s, envData] = await Promise.all([
+      api('/api/admin/settings'),
+      api('/api/admin/env').catch(() => null)
+    ]);
     const f = $('#settingsForm');
     Object.keys(s).forEach((k) => {
       if (f[k]) f[k].value = s[k];
     });
+    if (envData && envData.values) {
+      const ef = $('#envForm');
+      if (ef) {
+        Object.keys(envData.values).forEach((k) => {
+          if (ef[k]) ef[k].value = envData.values[k];
+        });
+      }
+      const badge = $('#envFileBadge');
+      if (badge) {
+        badge.textContent = envData.fileExists ? '.env Aktif di Server' : '.env Default (Klik Simpan)';
+        badge.className = envData.fileExists ? 'status-pill live' : 'status-pill off';
+      }
+      const meta = $('#envRuntimeMeta');
+      if (meta && envData.runtime) {
+        const rt = envData.runtime;
+        meta.textContent = `Node ${rt.nodeVersion} • Mode: ${envData.values.NODE_ENV} • ${rt.isHosted ? 'Hosting Produksi' : 'Server Lokal'} • Uptime ${rt.uptimeSec}s`;
+      }
+    }
   }
 
   // GENERIC CRUD MODAL HELPER
@@ -1620,10 +1651,19 @@
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('#loginError');
+    const btn = e.target.querySelector('button[type="submit"]');
+    const origText = btn ? btn.textContent : '';
     errEl.hidden = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Memproses login...';
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
       const data = await api('/api/auth/login', {
         method: 'POST',
+        signal: ctrl.signal,
         body: JSON.stringify({
           username: $('#loginUsername').value.trim(),
           password: $('#loginPassword').value
@@ -1632,8 +1672,16 @@
       showApp(data.admin);
       showToast(`Selamat datang, ${data.admin.full_name}!`);
     } catch (err) {
-      errEl.textContent = err.message;
+      errEl.textContent = err.name === 'AbortError'
+        ? 'Koneksi server terlalu lambat. Silakan klik Masuk sekali lagi.'
+        : err.message;
       errEl.hidden = false;
+    } finally {
+      clearTimeout(timer);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   });
 
@@ -1689,6 +1737,23 @@
     } catch (err) { showToast(err.message, true); }
   });
 
+  $('#envForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Menyimpan .env...'; }
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      await api('/api/admin/env', { method: 'PUT', body: JSON.stringify(payload) });
+      showToast('Data .env berhasil disimpan & disinkronkan ke website!');
+      loadSettings();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  });
+
   let cameraPreviewActive = false;
   let adminWebRtcPreview = null;
 
@@ -1703,7 +1768,10 @@
     if (img) img.hidden = false;
   }
 
+  let cameraInfoInFlight = false;
   async function loadCameraBoxInfo() {
+    if (cameraInfoInFlight) return;
+    cameraInfoInFlight = true;
     try {
       const info = await api('/api/admin/camera/info');
       const lanUrl = (info.lanUrls && info.lanUrls[0]) || `${window.location.origin}/camera?pin=${info.pin}`;
@@ -1792,6 +1860,8 @@
       if (lanEl && lanEl.textContent.includes('Memuat')) {
         lanEl.textContent = `${window.location.origin}/camera?pin=123456`;
       }
+    } finally {
+      cameraInfoInFlight = false;
     }
   }
 
@@ -2338,7 +2408,9 @@
       } catch {}
     };
     poll();
-    secMonitorTimer = setInterval(poll, 5000);
+    secMonitorTimer = setInterval(() => {
+      if (!document.hidden) poll();
+    }, 12000);
   }
 
   async function loadSecurityCenter(silent = false) {

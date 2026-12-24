@@ -764,6 +764,85 @@
               </div>
             </form>
           </div>
+
+          <div class="card" style="margin-top:18px;">
+            <div class="card-head">
+              <div>
+                <h3>Konfigurasi Environment (.env) &amp; Status Hosting</h3>
+                <p id="envRuntimeMeta" style="font-size:12px;color:#64748b;margin-top:4px;">Memuat data .env server...</p>
+              </div>
+              <span id="envFileBadge" class="status-pill live" style="font-size:11.5px;">.env Aktif</span>
+            </div>
+            <form id="envForm" class="form-grid">
+              <div class="form-group">
+                <label>URL Publik Website (PUBLIC_BASE_URL)</label>
+                <input type="text" name="PUBLIC_BASE_URL" placeholder="https://tv.maluku.detikambon.com" />
+              </div>
+              <div class="form-group">
+                <label>Domain Website (SITE_DOMAIN)</label>
+                <input type="text" name="SITE_DOMAIN" placeholder="tv.maluku.detikambon.com" />
+              </div>
+              <div class="form-group">
+                <label>Nama Stasiun / Website (SITE_NAME)</label>
+                <input type="text" name="SITE_NAME" placeholder="TV MALUKU ONLINE" />
+              </div>
+              <div class="form-group">
+                <label>Tagline Website (SITE_TAGLINE)</label>
+                <input type="text" name="SITE_TAGLINE" placeholder="Televisi Terpercaya Maluku" />
+              </div>
+              <div class="form-group">
+                <label>Email Redaksi (CONTACT_EMAIL)</label>
+                <input type="email" name="CONTACT_EMAIL" />
+              </div>
+              <div class="form-group">
+                <label>Telepon Studio (CONTACT_PHONE)</label>
+                <input type="text" name="CONTACT_PHONE" />
+              </div>
+              <div class="form-group span-2">
+                <label>Alamat Studio (STUDIO_ADDRESS)</label>
+                <input type="text" name="STUDIO_ADDRESS" />
+              </div>
+              <div class="form-group">
+                <label>PIN Kamera HP Reporter (CAMERA_PIN)</label>
+                <input type="text" name="CAMERA_PIN" placeholder="123456" />
+              </div>
+              <div class="form-group">
+                <label>Zona Waktu (TZ)</label>
+                <input type="text" name="TZ" placeholder="Asia/Jayapura" />
+              </div>
+              <div class="form-group">
+                <label>Mode Server (NODE_ENV)</label>
+                <select name="NODE_ENV">
+                  <option value="production">production (Hosting)</option>
+                  <option value="development">development (Lokal)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Port HTTP / RTMP (PORT / RTMP_PORT)</label>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <input type="text" name="PORT" placeholder="3000" />
+                  <input type="text" name="RTMP_PORT" placeholder="1935" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Nonaktifkan Tunnel Lokal di Hosting (DISABLE_AUTO_TUNNEL)</label>
+                <select name="DISABLE_AUTO_TUNNEL">
+                  <option value="1">1 — Nonaktif (Wajib di Hosting)</option>
+                  <option value="0">0 — Aktif (PC Lokal)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Nonaktifkan RTMP Lokal di Hosting (DISABLE_AUTO_RTMP)</label>
+                <select name="DISABLE_AUTO_RTMP">
+                  <option value="1">1 — Nonaktif (Wajib di Hosting)</option>
+                  <option value="0">0 — Aktif (PC Lokal)</option>
+                </select>
+              </div>
+              <div class="form-actions span-2">
+                <button type="submit" class="btn-primary">Simpan Data .env &amp; Sinkronkan Website</button>
+              </div>
+            </form>
+          </div>
         </section>
       </main>
     </div>

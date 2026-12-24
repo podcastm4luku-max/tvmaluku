@@ -6,6 +6,105 @@ const crypto = require('node:crypto');
 const { spawn, execSync } = require('node:child_process');
 const multer = require('multer');
 const NodeMediaServer = require('node-media-server');
+
+// ============================================================
+// ZERO-DEPENDENCY .ENV LOADER & AUTO-SYNC FOR PRODUCTION HOSTING
+// ============================================================
+const ENV_FILE_PATH = path.join(__dirname, '.env');
+const ENV_EXAMPLE_PATH = path.join(__dirname, '.env.example');
+const MANAGED_ENV_KEYS = [
+  'NODE_ENV',
+  'PORT',
+  'TZ',
+  'PUBLIC_BASE_URL',
+  'SITE_DOMAIN',
+  'SITE_NAME',
+  'SITE_TAGLINE',
+  'CONTACT_EMAIL',
+  'CONTACT_PHONE',
+  'STUDIO_ADDRESS',
+  'CAMERA_PIN',
+  'RTMP_PORT',
+  'DISABLE_AUTO_TUNNEL',
+  'DISABLE_AUTO_RTMP'
+];
+
+function parseEnvContent(raw) {
+  const out = {};
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
+}
+
+function loadEnvFile() {
+  try {
+    const isHosted =
+      process.env.NODE_ENV === 'production' ||
+      !!process.env.PASSENGER_APP_ENV ||
+      !!process.env.IN_PASSENGER ||
+      !!process.env.LSNODE_ROOT ||
+      __dirname.startsWith('/home/');
+
+    // Auto-create .env from .env.example on hosting if not created yet
+    if (!fs.existsSync(ENV_FILE_PATH) && fs.existsSync(ENV_EXAMPLE_PATH) && isHosted) {
+      fs.copyFileSync(ENV_EXAMPLE_PATH, ENV_FILE_PATH);
+    }
+    if (fs.existsSync(ENV_FILE_PATH)) {
+      const parsed = parseEnvContent(fs.readFileSync(ENV_FILE_PATH, 'utf8'));
+      for (const [k, v] of Object.entries(parsed)) {
+        if (process.env[k] === undefined || process.env[k] === '') {
+          process.env[k] = v;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Warning: gagal memuat .env:', err.message);
+  }
+}
+
+function writeEnvFile(values) {
+  const existing = fs.existsSync(ENV_FILE_PATH)
+    ? parseEnvContent(fs.readFileSync(ENV_FILE_PATH, 'utf8'))
+    : {};
+  const merged = { ...existing };
+  for (const key of MANAGED_ENV_KEYS) {
+    if (values[key] !== undefined) {
+      const cleanVal = String(values[key] ?? '').replace(/[\r\n]+/g, ' ').trim();
+      merged[key] = cleanVal;
+      process.env[key] = cleanVal;
+    }
+  }
+  const lines = [
+    '# ============================================================',
+    '# TV Maluku Online — Environment Configuration (.env)',
+    '# Diperbarui otomatis melalui Admin Dashboard',
+    '# ============================================================',
+    ...Object.entries(merged).map(([k, v]) => `${k}=${v}`)
+  ];
+  fs.writeFileSync(ENV_FILE_PATH, `${lines.join('\n')}\n`, 'utf8');
+  return merged;
+}
+
+loadEnvFile();
+
+const isHostedEnvironment =
+  process.env.NODE_ENV === 'production' ||
+  !!process.env.PASSENGER_APP_ENV ||
+  !!process.env.IN_PASSENGER ||
+  !!process.env.LSNODE_ROOT ||
+  !!process.env.PUBLIC_BASE_URL ||
+  __dirname.startsWith('/home/');
+
 const {
   DB_PATH,
   SCHEMA_PATH,
@@ -13,6 +112,7 @@ const {
   initializeDatabase,
   hashPassword,
   verifyPassword,
+  verifyPasswordAsync,
   slugify,
   logActivity
 } = require('./database/db');
@@ -24,12 +124,51 @@ const PORT = process.env.PORT || 3000;
 // Initialize SQLite database & seed default content on startup
 const db = initializeDatabase();
 
+// Sync essential .env defaults into site_settings if still using placeholder domain
+try {
+  const envPublicBase = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const envDomain = String(process.env.SITE_DOMAIN || '').trim() || (envPublicBase ? envPublicBase.replace(/^https?:\/\//i, '') : '');
+  if (envDomain) {
+    const curDom = db.prepare("SELECT value FROM site_settings WHERE key = 'site_domain'").get();
+    if (!curDom || !curDom.value || curDom.value === 'tvmalukuonline.com') {
+      db.prepare("INSERT INTO site_settings (key, value) VALUES ('site_domain', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(envDomain);
+    }
+  }
+  if (envPublicBase) {
+    db.prepare("INSERT INTO site_settings (key, value) VALUES ('public_tunnel_url', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(envPublicBase);
+  }
+} catch {}
+
 // ============================================================
 // MULTI-LAYER SECURITY SHIELD (WAF, IDS, RATE LIMIT & AUTO-BAN)
 // ============================================================
 const loginFailTracker = new Map(); // ip -> { count, firstFailAt, lockedUntil }
 const apiRateTracker = new Map();   // ip -> { count, windowStart }
 const unauthProbeTracker = new Map(); // ip -> { count, windowStart }
+const sessionCache = new Map();     // token -> { session, cachedAt }
+let blockedIpCache = { map: new Map(), loadedAt: 0 };
+
+function invalidateBlockedIpCache() {
+  blockedIpCache.loadedAt = 0;
+}
+
+function refreshBlockedIpCacheIfNeeded() {
+  const now = Date.now();
+  if (now - blockedIpCache.loadedAt < 10000) return;
+  const rows = db.prepare('SELECT * FROM blocked_ips').all();
+  const nextMap = new Map();
+  for (const row of rows) {
+    if (row.expires_at && row.expires_at.trim()) {
+      const expMs = new Date(row.expires_at).getTime();
+      if (!Number.isNaN(expMs) && expMs < now) {
+        try { db.prepare('DELETE FROM blocked_ips WHERE id = ?').run(row.id); } catch {}
+        continue;
+      }
+    }
+    nextMap.set(row.ip_address, row);
+  }
+  blockedIpCache = { map: nextMap, loadedAt: now };
+}
 
 function getClientIp(req) {
   const cfIp = req.headers['cf-connecting-ip'];
@@ -41,12 +180,14 @@ function getClientIp(req) {
 
 function isIpBlockedInDb(ip) {
   if (!ip) return null;
-  const row = db.prepare('SELECT * FROM blocked_ips WHERE ip_address = ?').get(ip);
+  refreshBlockedIpCacheIfNeeded();
+  const row = blockedIpCache.map.get(ip);
   if (!row) return null;
   if (row.expires_at && row.expires_at.trim()) {
     const expMs = new Date(row.expires_at).getTime();
     if (!Number.isNaN(expMs) && expMs < Date.now()) {
-      db.prepare('DELETE FROM blocked_ips WHERE id = ?').run(row.id);
+      try { db.prepare('DELETE FROM blocked_ips WHERE id = ?').run(row.id); } catch {}
+      blockedIpCache.map.delete(ip);
       return null;
     }
   }
@@ -63,6 +204,7 @@ function blockIpAddress(ip, reason, durationMinutes = 30) {
     VALUES (?, ?, ?)
     ON CONFLICT(ip_address) DO UPDATE SET reason = excluded.reason, expires_at = excluded.expires_at, created_at = datetime('now', 'localtime')
   `).run(ip, String(reason || 'Terdeteksi percobaan peretasan').slice(0, 200), expiresAt);
+  invalidateBlockedIpCache();
 }
 
 function recordSecurityAlert(req, severity, attackType, detail, autoBan = false) {
@@ -141,18 +283,20 @@ app.use((req, res, next) => {
     return res.status(403).json({ error: 'Permintaan diblokir oleh WAF (XSS terdeteksi).' });
   }
 
-  // Basic API flood protection (skip high-frequency camera frame/analytics endpoints)
+  // Basic API flood protection (skip high-frequency camera frame/analytics endpoints; higher allowance for logged-in admins)
   if (rawUrl.startsWith('/api/') && !rawUrl.startsWith('/api/camera/frame') && !rawUrl.startsWith('/api/webrtc/')) {
     const now = Date.now();
+    const hasAdminCookie = (req.headers.cookie || '').includes('tv_maluku_session=');
+    const rateLimit = hasAdminCookie ? 1200 : 260;
     let rec = apiRateTracker.get(ip);
     if (!rec || now - rec.windowStart > 60000) {
       rec = { count: 0, windowStart: now };
       apiRateTracker.set(ip, rec);
     }
     rec.count += 1;
-    if (rec.count > 260) {
-      if (rec.count === 261) {
-        recordSecurityAlert(req, 'HIGH', 'Flood / DDoS API', `Melebihi batas 260 request/menit (${rec.count} req)`, false);
+    if (rec.count > rateLimit) {
+      if (rec.count === rateLimit + 1) {
+        recordSecurityAlert(req, 'HIGH', 'Flood / DDoS API', `Melebihi batas ${rateLimit} request/menit (${rec.count} req)`, false);
       }
       return res.status(429).json({ error: 'Terlalu banyak permintaan. Coba lagi dalam 1 menit.' });
     }
@@ -396,18 +540,30 @@ function requireAdmin(req, res, next) {
     trackUnauth('Mencoba mengakses API Admin tanpa sesi login');
     return res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan login sebagai admin.' });
   }
-  const session = db.prepare(`
-    SELECT s.token, s.expires_at, a.id, a.username, a.email, a.full_name, a.role, a.is_active
-    FROM admin_sessions s
-    JOIN admins a ON a.id = s.admin_id
-    WHERE s.token = ?
-  `).get(token);
+  const now = Date.now();
+  const cached = sessionCache.get(token);
+  let session = null;
+  if (cached && now - cached.cachedAt < 60000) {
+    session = cached.session;
+  } else {
+    session = db.prepare(`
+      SELECT s.token, s.expires_at, a.id, a.username, a.email, a.full_name, a.role, a.is_active
+      FROM admin_sessions s
+      JOIN admins a ON a.id = s.admin_id
+      WHERE s.token = ?
+    `).get(token);
+    if (session && session.is_active) {
+      sessionCache.set(token, { session, cachedAt: now });
+    }
+  }
 
   if (!session || !session.is_active) {
+    sessionCache.delete(token);
     trackUnauth('Token sesi admin palsu atau tidak valid');
     return res.status(401).json({ error: 'Sesi tidak valid atau akun dinonaktifkan.' });
   }
-  if (new Date(session.expires_at).getTime() < Date.now()) {
+  if (new Date(session.expires_at).getTime() < now) {
+    sessionCache.delete(token);
     db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
     return res.status(401).json({ error: 'Sesi telah kedaluwarsa. Silakan login kembali.' });
   }
@@ -784,6 +940,23 @@ app.get('/api/home', (req, res) => {
     const regions = db.prepare('SELECT * FROM regions ORDER BY sort_order ASC, name ASC').all();
     const settingsRows = db.prepare('SELECT key, value FROM site_settings').all();
     const settings = Object.fromEntries(settingsRows.map((r) => [r.key, r.value]));
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const envPublicBase = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+    const envDomain = String(process.env.SITE_DOMAIN || '').trim() || (envPublicBase ? envPublicBase.replace(/^https?:\/\//i, '') : reqHost);
+    if (envDomain && (!settings.site_domain || settings.site_domain === 'tvmalukuonline.com')) {
+      settings.site_domain = envDomain;
+    }
+    if (envPublicBase) {
+      settings.public_base_url = envPublicBase;
+    } else if (reqHost) {
+      settings.public_base_url = `${reqProto}://${reqHost}`;
+    }
+    // Never leak internal camera_pin or stale trycloudflare URL on public /api/home
+    delete settings.camera_pin;
+    if (envPublicBase) {
+      settings.public_tunnel_url = envPublicBase;
+    }
     const snap = computeAndAdvancePlayout();
     const analytics = getLiveAnalyticsSummary();
     if (liveStream) {
@@ -799,6 +972,12 @@ app.get('/api/home', (req, res) => {
       radio,
       regions,
       settings,
+      envInfo: {
+        domain: settings.site_domain || envDomain || '',
+        publicBaseUrl: settings.public_base_url || '',
+        timezone: process.env.TZ || 'Asia/Jayapura',
+        nodeEnv: process.env.NODE_ENV || 'production'
+      },
       analytics: {
         onlineNow: analytics.onlineNow,
         onlineLiveTv: analytics.onlineLiveTv,
@@ -905,7 +1084,7 @@ app.post('/api/vod/:id/view', (req, res) => {
 // ADMIN AUTHENTICATION ROUTES
 // ============================================================
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   try {
     const ip = getClientIp(req);
     const now = Date.now();
@@ -925,7 +1104,8 @@ app.post('/api/auth/login', (req, res) => {
       'SELECT * FROM admins WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)'
     ).get(username.trim(), username.trim());
 
-    if (!admin || !verifyPassword(password, admin.password_hash)) {
+    const passwordOk = admin ? await verifyPasswordAsync(password, admin.password_hash) : false;
+    if (!admin || !passwordOk) {
       if (!tracker || now - tracker.firstFailAt > 15 * 60000) {
         tracker = { count: 0, firstFailAt: now, lockedUntil: 0 };
       }
@@ -964,13 +1144,35 @@ app.post('/api/auth/login', (req, res) => {
 
     const token = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-    db.prepare('INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES (?, ?, ?)').run(token, admin.id, expiresAt);
-    db.prepare("UPDATE admins SET last_login_at = datetime('now', 'localtime') WHERE id = ?").run(admin.id);
-    logActivity(admin, 'LOGIN', 'admins', `Login berhasil dari dashboard admin`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES (?, ?, ?)').run(token, admin.id, expiresAt);
+      db.prepare("UPDATE admins SET last_login_at = datetime('now', 'localtime') WHERE id = ?").run(admin.id);
+      db.prepare(
+        'INSERT INTO activity_logs (admin_id, admin_name, action, target_table, detail) VALUES (?, ?, ?, ?, ?)'
+      ).run(admin.id, admin.full_name, 'LOGIN', 'admins', 'Login berhasil dari dashboard admin');
+      db.exec('COMMIT');
+    } catch (txErr) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw txErr;
+    }
 
+    const sessionObj = {
+      token,
+      expires_at: expiresAt,
+      id: admin.id,
+      username: admin.username,
+      email: admin.email,
+      full_name: admin.full_name,
+      role: admin.role,
+      is_active: admin.is_active
+    };
+    sessionCache.set(token, { session: sessionObj, cachedAt: Date.now() });
+
+    const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
     res.setHeader(
       'Set-Cookie',
-      `tv_maluku_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}`
+      `tv_maluku_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax;${isHttps ? ' Secure;' : ''} Max-Age=${7 * 24 * 3600}`
     );
     res.json({
       token,
@@ -988,6 +1190,7 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', requireAdmin, (req, res) => {
+  sessionCache.delete(req.sessionToken);
   db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(req.sessionToken);
   logActivity(req.admin, 'LOGOUT', 'admins', 'Keluar dari dashboard admin');
   res.setHeader('Set-Cookie', 'tv_maluku_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
@@ -2063,7 +2266,7 @@ app.get('/api/admin/camera/info', requireAdmin, (req, res) => {
       cameraUrl: publicCameraUrl,
       error: effectivePublicBase ? '' : publicTunnel.error
     },
-    lanUrls: getLanCameraUrls(),
+    lanUrls: isHostedDomain && publicCameraUrl ? [publicCameraUrl] : getLanCameraUrls(),
     streamUrl: active ? active.streamUrl : 'webrtc://main'
   });
 });
@@ -2818,6 +3021,81 @@ app.put('/api/admin/settings', requireAdmin, (req, res) => {
   }
 });
 
+// --- ENVIRONMENT (.env) VIEW & MANAGEMENT ---
+app.get('/api/admin/env', requireAdmin, (req, res) => {
+  try {
+    const fileExists = fs.existsSync(ENV_FILE_PATH);
+    const fileVars = fileExists ? parseEnvContent(fs.readFileSync(ENV_FILE_PATH, 'utf8')) : {};
+    const settingsRows = db.prepare('SELECT key, value FROM site_settings').all();
+    const siteSettings = Object.fromEntries(settingsRows.map((r) => [r.key, r.value]));
+
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const detectedBase = reqHost ? `${reqProto}://${reqHost}` : `http://localhost:${PORT}`;
+
+    const envValues = {
+      NODE_ENV: process.env.NODE_ENV || fileVars.NODE_ENV || 'production',
+      PORT: String(process.env.PORT || fileVars.PORT || 3000),
+      TZ: process.env.TZ || fileVars.TZ || 'Asia/Jayapura',
+      PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL || fileVars.PUBLIC_BASE_URL || detectedBase,
+      SITE_DOMAIN: process.env.SITE_DOMAIN || fileVars.SITE_DOMAIN || reqHost || siteSettings.site_domain || 'tv.maluku.detikambon.com',
+      SITE_NAME: process.env.SITE_NAME || fileVars.SITE_NAME || siteSettings.site_name || 'TV MALUKU ONLINE',
+      SITE_TAGLINE: process.env.SITE_TAGLINE || fileVars.SITE_TAGLINE || siteSettings.site_tagline || 'Televisi Terpercaya Maluku',
+      CONTACT_EMAIL: process.env.CONTACT_EMAIL || fileVars.CONTACT_EMAIL || siteSettings.contact_email || 'redaksi@tvmalukuonline.com',
+      CONTACT_PHONE: process.env.CONTACT_PHONE || fileVars.CONTACT_PHONE || siteSettings.contact_phone || '(0911) 354-8890',
+      STUDIO_ADDRESS: process.env.STUDIO_ADDRESS || fileVars.STUDIO_ADDRESS || siteSettings.studio_address || 'Jl. Pattimura No. 28, Kota Ambon, Provinsi Maluku 97124',
+      CAMERA_PIN: process.env.CAMERA_PIN || fileVars.CAMERA_PIN || siteSettings.camera_pin || '123456',
+      RTMP_PORT: String(process.env.RTMP_PORT || fileVars.RTMP_PORT || 1935),
+      DISABLE_AUTO_TUNNEL: String(process.env.DISABLE_AUTO_TUNNEL ?? fileVars.DISABLE_AUTO_TUNNEL ?? (isHostedEnvironment ? '1' : '0')),
+      DISABLE_AUTO_RTMP: String(process.env.DISABLE_AUTO_RTMP ?? fileVars.DISABLE_AUTO_RTMP ?? (isHostedEnvironment ? '1' : '0'))
+    };
+
+    res.json({
+      fileExists,
+      envPath: '.env',
+      values: envValues,
+      runtime: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        isHosted: isHostedEnvironment,
+        uptimeSec: Math.round(process.uptime())
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/admin/env', requireAdmin, (req, res) => {
+  try {
+    const body = req.body || {};
+    const saved = writeEnvFile(body);
+
+    // Sync website-facing env values directly into site_settings so changes appear on website immediately
+    const upsert = db.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    const syncMap = {
+      SITE_NAME: 'site_name',
+      SITE_TAGLINE: 'site_tagline',
+      SITE_DOMAIN: 'site_domain',
+      CONTACT_EMAIL: 'contact_email',
+      CONTACT_PHONE: 'contact_phone',
+      STUDIO_ADDRESS: 'studio_address',
+      CAMERA_PIN: 'camera_pin',
+      PUBLIC_BASE_URL: 'public_tunnel_url'
+    };
+    for (const [envKey, dbKey] of Object.entries(syncMap)) {
+      if (saved[envKey] !== undefined && saved[envKey] !== '') {
+        upsert.run(dbKey, saved[envKey]);
+      }
+    }
+
+    logActivity(req.admin, 'UPDATE', 'env_config', 'Memperbarui konfigurasi Environment (.env) & sinkronisasi website');
+    res.json({ ok: true, values: saved });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- DATABASE INSPECTOR & EXPORT ---
 const ALLOWED_TABLES = [
   'admins',
@@ -3481,6 +3759,7 @@ app.delete('/api/admin/security/block-ip/:id', requireAdmin, requireSuperAdmin, 
   const row = db.prepare('SELECT ip_address FROM blocked_ips WHERE id = ?').get(id);
   if (row) {
     db.prepare('DELETE FROM blocked_ips WHERE id = ?').run(id);
+    invalidateBlockedIpCache();
     loginFailTracker.delete(row.ip_address);
     logActivity(req.admin, 'UNBLOCK_IP', 'blocked_ips', `Membuka blokir IP ${row.ip_address}`);
   }
@@ -3489,6 +3768,9 @@ app.delete('/api/admin/security/block-ip/:id', requireAdmin, requireSuperAdmin, 
 
 app.post('/api/admin/security/revoke-other-sessions', requireAdmin, (req, res) => {
   const result = db.prepare('DELETE FROM admin_sessions WHERE token != ?').run(req.sessionToken);
+  for (const key of sessionCache.keys()) {
+    if (key !== req.sessionToken) sessionCache.delete(key);
+  }
   logActivity(req.admin, 'REVOKE_SESSIONS', 'admin_sessions', `Mengeluarkan ${result.changes} sesi login admin lainnya`);
   res.json({ ok: true, revoked: result.changes });
 });
@@ -3520,14 +3802,6 @@ app.use((err, _req, res, _next) => {
   }
   res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
 });
-
-const isHostedEnvironment =
-  process.env.NODE_ENV === 'production' ||
-  !!process.env.PASSENGER_APP_ENV ||
-  !!process.env.IN_PASSENGER ||
-  !!process.env.LSNODE_ROOT ||
-  !!process.env.PUBLIC_BASE_URL ||
-  __dirname.startsWith('/home/');
 
 const server = app.listen(PORT, () => {
   console.log(`TV Maluku Online server aktif di http://localhost:${PORT}`);

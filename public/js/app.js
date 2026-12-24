@@ -109,6 +109,9 @@
 
   function renderSettings() {
     const s = state.settings;
+    if (s.site_name) {
+      document.title = s.site_tagline ? `${s.site_name} — ${s.site_tagline}` : s.site_name;
+    }
     if (s.site_tagline) $('#siteTagline').textContent = s.site_tagline;
     if (s.about_text) {
       $('#footerAbout').textContent = s.about_text;
@@ -119,7 +122,8 @@
       $('#aboutModalAddress').textContent = s.studio_address;
     }
     if (s.contact_email || s.contact_phone) {
-      $('#footerContact').textContent = `${s.contact_email || ''} • ${s.contact_phone || ''}`;
+      const domainSuffix = s.site_domain ? ` • ${s.site_domain}` : '';
+      $('#footerContact').textContent = `${s.contact_email || ''} • ${s.contact_phone || ''}${domainSuffix}`;
       $('#aboutModalEmail').textContent = s.contact_email || '-';
       $('#aboutModalPhone').textContent = s.contact_phone || '-';
     }

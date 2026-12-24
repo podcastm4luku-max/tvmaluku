@@ -24,6 +24,19 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
+function verifyPasswordAsync(password, storedHash) {
+  return new Promise((resolve) => {
+    if (!storedHash || !storedHash.includes(':')) return resolve(false);
+    const [salt, key] = storedHash.split(':');
+    crypto.scrypt(password, salt, 64, (err, derived) => {
+      if (err) return resolve(false);
+      const keyBuf = Buffer.from(key, 'hex');
+      if (derived.length !== keyBuf.length) return resolve(false);
+      resolve(crypto.timingSafeEqual(derived, keyBuf));
+    });
+  });
+}
+
 function slugify(text) {
   return String(text || '')
     .toLowerCase()
@@ -41,6 +54,10 @@ function getDb() {
   }
   dbInstance = new DatabaseSync(DB_PATH);
   dbInstance.exec('PRAGMA journal_mode = WAL;');
+  dbInstance.exec('PRAGMA synchronous = NORMAL;');
+  dbInstance.exec('PRAGMA busy_timeout = 5000;');
+  dbInstance.exec('PRAGMA temp_store = MEMORY;');
+  dbInstance.exec('PRAGMA cache_size = -16000;');
   dbInstance.exec('PRAGMA foreign_keys = ON;');
   return dbInstance;
 }
@@ -448,6 +465,7 @@ module.exports = {
   initializeDatabase,
   hashPassword,
   verifyPassword,
+  verifyPasswordAsync,
   slugify,
   logActivity
 };
