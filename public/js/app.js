@@ -205,10 +205,52 @@
     state.preloaderEl.load();
   }
 
+  function syncStandbyMusic(standby) {
+    const wantOn = Boolean(standby && standby.enabled && standby.audio_url);
+    if (!wantOn) {
+      if (state.standbyAudio) {
+        state.standbyAudio.pause();
+        state.standbyAudio.currentTime = 0;
+      }
+      return;
+    }
+    if (!state.standbyAudio) {
+      state.standbyAudio = new Audio();
+      state.standbyAudio.loop = true;
+      state.standbyAudio.preload = 'auto';
+    }
+    const audio = state.standbyAudio;
+    const url = standby.audio_url.trim();
+    const vol = Math.max(0, Math.min(1, Number(standby.audio_volume ?? 80) / 100));
+    audio.loop = standby.audio_loop !== false;
+    audio.volume = vol;
+    audio.muted = !!state.isMuted;
+    if (audio.dataset.src !== url) {
+      audio.dataset.src = url;
+      audio.src = url;
+    }
+    if (audio.paused) {
+      audio.play().catch(() => {
+        if (!state.standbyAudioUnlockBound) {
+          state.standbyAudioUnlockBound = true;
+          const unlock = () => {
+            state.standbyAudioUnlockBound = false;
+            if (state.playout?.standby?.enabled && state.standbyAudio) {
+              state.standbyAudio.muted = false;
+              state.standbyAudio.play().catch(() => {});
+            }
+          };
+          window.addEventListener('pointerdown', unlock, { once: true });
+          window.addEventListener('keydown', unlock, { once: true });
+        }
+      });
+    }
+  }
+
   function applyPlayoutToHero(po) {
     if (!po || !po.enabled) return;
 
-    // Mode Standby Foto: tampilkan foto standby bersih saat gambar siaran belum siap!
+    // Mode Standby Foto + Musik: tampilkan foto standby bersih & putar musik otomatis saat gambar siaran belum siap!
     if (po.standby && po.standby.enabled) {
       const sbImg = po.standby.image_url || '/images/studio-live.jpg';
       const poster = $('#livePoster');
@@ -232,16 +274,18 @@
       if (poster && !poster.src.endsWith(sbImg)) {
         poster.src = sbImg;
       }
+      syncStandbyMusic(po.standby);
       state.activePlayoutItemId = null;
       state.isPlayingLive = false;
       const pill = $('#liveBadgePill');
       if (pill) pill.classList.add('offline');
       const lbl = $('#liveStatusLabel');
-      if (lbl) lbl.textContent = 'STANDBY';
+      if (lbl) lbl.textContent = po.standby.audio_url ? 'STANDBY ♪' : 'STANDBY';
       renderSchedules();
       return;
     }
 
+    syncStandbyMusic(null);
     if (!po.currentItem || po.status === 'STOPPED') return;
     const item = po.currentItem;
     const next = po.nextItem;

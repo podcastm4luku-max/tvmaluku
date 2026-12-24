@@ -48,6 +48,25 @@
       let activeItemId = null;
       let hls = null;
       let webrtc = null;
+      let standbyAudio = null;
+
+      function syncCleanStandbyAudio(sb) {
+        if (!sb || !sb.enabled || !sb.audio_url) {
+          if (standbyAudio) { standbyAudio.pause(); standbyAudio.currentTime = 0; }
+          return;
+        }
+        if (!standbyAudio) {
+          standbyAudio = new Audio();
+          standbyAudio.loop = true;
+        }
+        const url = sb.audio_url.trim();
+        standbyAudio.volume = Math.max(0, Math.min(1, Number(sb.audio_volume ?? 80) / 100));
+        if (standbyAudio.dataset.src !== url) {
+          standbyAudio.dataset.src = url;
+          standbyAudio.src = url;
+        }
+        if (standbyAudio.paused) standbyAudio.play().catch(() => {});
+      }
 
       function extractYt(u) {
         const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
@@ -128,8 +147,10 @@
             activeItemId = null;
             const sbImg = po.standby.image_url || '/images/studio-live.jpg';
             if (!posterEl.src.endsWith(sbImg)) posterEl.src = sbImg;
+            syncCleanStandbyAudio(po.standby);
             return;
           }
+          syncCleanStandbyAudio(null);
           if (!po.currentItem) return;
           if (activeItemId !== po.currentItem.id) {
             activeItemId = po.currentItem.id;

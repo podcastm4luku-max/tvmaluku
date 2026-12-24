@@ -286,8 +286,49 @@
     }
   }
 
+  function syncLiveStandbyMusic(standby) {
+    const wantOn = Boolean(standby && standby.enabled && standby.audio_url);
+    if (!wantOn) {
+      if (state.standbyAudio) {
+        state.standbyAudio.pause();
+        state.standbyAudio.currentTime = 0;
+      }
+      return;
+    }
+    if (!state.standbyAudio) {
+      state.standbyAudio = new Audio();
+      state.standbyAudio.loop = true;
+      state.standbyAudio.preload = 'auto';
+    }
+    const audio = state.standbyAudio;
+    const url = standby.audio_url.trim();
+    audio.loop = standby.audio_loop !== false;
+    audio.volume = Math.max(0, Math.min(1, Number(standby.audio_volume ?? 80) / 100));
+    audio.muted = !!state.userMuted;
+    if (audio.dataset.src !== url) {
+      audio.dataset.src = url;
+      audio.src = url;
+    }
+    if (audio.paused) {
+      audio.play().catch(() => {
+        if (!state.standbyAudioUnlockBound) {
+          state.standbyAudioUnlockBound = true;
+          const unlock = () => {
+            state.standbyAudioUnlockBound = false;
+            if (state.playout?.standby?.enabled && state.standbyAudio) {
+              state.standbyAudio.muted = !!state.userMuted;
+              state.standbyAudio.play().catch(() => {});
+            }
+          };
+          window.addEventListener('pointerdown', unlock, { once: true });
+          window.addEventListener('keydown', unlock, { once: true });
+        }
+      });
+    }
+  }
+
   function applyPlayoutSync(po, forceStart = false) {
-    // Mode Standby Foto: tampilkan foto standby penuh di TV Digital saat gambar siaran belum siap!
+    // Mode Standby Foto + Musik: tampilkan foto standby penuh & putar musik di TV Digital saat gambar siaran belum siap!
     if (po && po.standby && po.standby.enabled) {
       const sbImg = po.standby.image_url || '/images/studio-live.jpg';
       if (state.webrtcViewer) { state.webrtcViewer.destroy(); state.webrtcViewer = null; }
@@ -300,14 +341,16 @@
       $('#tvStage').classList.remove('sim-playing');
       const poster = $('#tvPoster');
       if (poster && !poster.src.endsWith(sbImg)) poster.src = sbImg;
+      syncLiveStandbyMusic(po.standby);
       state.activePlayoutItemId = null;
       const badge = $('#tvLiveBadge');
       badge.classList.add('offline');
-      $('#tvLiveText').textContent = 'STANDBY';
+      $('#tvLiveText').textContent = po.standby.audio_url ? 'STANDBY ♪' : 'STANDBY';
       renderEpg();
       return;
     }
 
+    syncLiveStandbyMusic(null);
     const item = po.currentItem;
     const next = po.nextItem;
     if (!item) return;

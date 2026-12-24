@@ -470,6 +470,10 @@
     const badge = $('#poSbInlineBadge');
     const titleEl = $('#poSbInlineTitle');
     const urlEl = $('#poSbInlineUrl');
+    const audioUrlEl = $('#poSbInlineAudioUrl');
+    const audioPlayer = $('#poSbInlineAudioPlayer');
+    const volEl = $('#poSbInlineVolume');
+    const volValEl = $('#poSbInlineVolVal');
     const toggleBtn = $('#poSbInlineToggleBtn');
 
     // Keep panel visible automatically whenever Standby is active (unless user explicitly closed it)
@@ -486,8 +490,31 @@
     if (titleEl && document.activeElement !== titleEl) {
       titleEl.value = sb.title || 'STANDBY — SIARAN SEGERA DIMULAI';
     }
+    if (audioUrlEl && document.activeElement !== audioUrlEl) {
+      audioUrlEl.value = sb.audio_url || '';
+    }
+    if (volEl && document.activeElement !== volEl) {
+      const v = sb.audio_volume !== undefined ? Number(sb.audio_volume) : 80;
+      volEl.value = String(v);
+      if (volValEl) volValEl.textContent = `${v}%`;
+      if (audioPlayer) audioPlayer.volume = Math.max(0, Math.min(1, v / 100));
+    }
+    if (audioPlayer) {
+      const wantAudio = (sb.audio_url || '').trim();
+      if (wantAudio) {
+        if (audioPlayer.dataset.src !== wantAudio) {
+          audioPlayer.dataset.src = wantAudio;
+          audioPlayer.src = wantAudio;
+        }
+        audioPlayer.hidden = false;
+      } else {
+        audioPlayer.pause();
+        audioPlayer.hidden = true;
+        audioPlayer.dataset.src = '';
+      }
+    }
     if (badge) {
-      badge.textContent = sb.enabled ? '● STANDBY ON AIR' : 'STANDBY OFF';
+      badge.textContent = sb.enabled ? (sb.audio_url ? '● STANDBY + MUSIK' : '● STANDBY ON AIR') : 'STANDBY OFF';
       badge.classList.toggle('live', !!sb.enabled);
     }
     if (toggleBtn) {
@@ -508,18 +535,28 @@
     const enabled = forceEnabled !== null ? !!forceEnabled : !!cur.enabled;
     const image_url = ($('#poSbInlineUrl')?.value || '/images/studio-live.jpg').trim();
     const title = ($('#poSbInlineTitle')?.value || 'STANDBY — SIARAN SEGERA DIMULAI').trim();
+    const audio_url = ($('#poSbInlineAudioUrl')?.value || '').trim();
+    const audio_volume = Number($('#poSbInlineVolume')?.value || 80);
     try {
       const updated = await api('/api/admin/playout/standby', {
         method: 'PUT',
-        body: JSON.stringify({ enabled, image_url, title, subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku' })
+        body: JSON.stringify({
+          enabled,
+          image_url,
+          title,
+          subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku',
+          audio_url,
+          audio_volume,
+          audio_loop: true
+        })
       });
       renderPlayout(updated);
       showToast(
         forceEnabled === true
-          ? 'Mode Standby Foto AKTIF di Halaman Utama & TV Digital (/live)!'
+          ? (audio_url ? 'Mode Standby Foto + Musik AKTIF di Website & TV Digital (/live)!' : 'Mode Standby Foto AKTIF di Halaman Utama & TV Digital (/live)!')
           : forceEnabled === false
           ? 'Mode Standby Foto dimatikan — kembali ke siaran langsung.'
-          : 'Foto & judul Standby berhasil disimpan!'
+          : 'Foto & Musik Standby berhasil disimpan!'
       );
     } catch (err) {
       showToast(err.message, true);
@@ -2300,6 +2337,66 @@
       showToast(err.message, true);
     }
     e.target.value = '';
+  });
+  $('#poSbInlineAudioFile')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const st = $('#poSbInlineAudioStatus');
+    if (st) st.textContent = `Mengunggah ${file.name}... 0%`;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/upload-audio', true);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && st) {
+        st.textContent = `Mengunggah musik... ${Math.round((ev.loaded / ev.total) * 100)}%`;
+      }
+    };
+    xhr.onload = async () => {
+      try {
+        const res = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && res.url) {
+          if ($('#poSbInlineAudioUrl')) $('#poSbInlineAudioUrl').value = res.url;
+          const p = $('#poSbInlineAudioPlayer');
+          if (p) { p.src = res.url; p.dataset.src = res.url; p.hidden = false; }
+          if (st) st.textContent = '✓ Musik siap!';
+          await saveStandbyInline(null);
+        } else {
+          if (st) st.textContent = '';
+          showToast(res.error || 'Gagal mengunggah file musik.', true);
+        }
+      } catch {
+        if (st) st.textContent = '';
+      }
+    };
+    xhr.onerror = () => {
+      if (st) st.textContent = '';
+      showToast('Koneksi terputus saat mengunggah musik.', true);
+    };
+    const fd = new FormData();
+    fd.append('audio', file);
+    xhr.send(fd);
+    e.target.value = '';
+  });
+  $('#poSbInlineAudioUrl')?.addEventListener('change', (e) => {
+    const val = e.target.value.trim();
+    const p = $('#poSbInlineAudioPlayer');
+    if (p) {
+      if (val) { p.src = val; p.dataset.src = val; p.hidden = false; }
+      else { p.pause(); p.hidden = true; p.dataset.src = ''; }
+    }
+  });
+  $('#poSbInlineAudioClear')?.addEventListener('click', () => {
+    if ($('#poSbInlineAudioUrl')) $('#poSbInlineAudioUrl').value = '';
+    const p = $('#poSbInlineAudioPlayer');
+    if (p) { p.pause(); p.hidden = true; p.dataset.src = ''; }
+    if ($('#poSbInlineAudioStatus')) $('#poSbInlineAudioStatus').textContent = '';
+    saveStandbyInline(null);
+  });
+  $('#poSbInlineVolume')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    if ($('#poSbInlineVolVal')) $('#poSbInlineVolVal').textContent = `${v}%`;
+    const p = $('#poSbInlineAudioPlayer');
+    if (p) p.volume = Math.max(0, Math.min(1, v / 100));
   });
   $$('[data-sb-inline-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -12,9 +12,11 @@ database/*.db-wal
 database/*.db-shm
 database/*.db-journal
 
-# Large runtime video uploads & live HLS stream segments
+# Large runtime video/audio uploads & live HLS stream segments
 public/uploads/videos/*
 !public/uploads/videos/.gitkeep
+public/uploads/audio/*
+!public/uploads/audio/.gitkeep
 public/live-hls/*
 !public/live-hls/.gitkeep
 

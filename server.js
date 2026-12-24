@@ -362,9 +362,11 @@ function decodeURIComponentSafe(str) {
 // Ensure uploads and live-hls directories exist
 const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
 const VIDEO_UPLOADS_DIR = path.join(UPLOADS_DIR, 'videos');
+const AUDIO_UPLOADS_DIR = path.join(UPLOADS_DIR, 'audio');
 const LIVE_HLS_DIR = path.join(__dirname, 'public', 'live-hls');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(VIDEO_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(AUDIO_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(LIVE_HLS_DIR, { recursive: true });
 
 // Configure Multer for safe image uploads
@@ -421,6 +423,37 @@ const uploadVideo = multer({
       cb(null, true);
     } else {
       cb(new Error('Format file tidak didukung. Gunakan file video (MP4, WEBM, MOV, MKV, AVI, TS, MPG).'));
+    }
+  }
+});
+
+// Configure Multer for Standby / Radio Audio uploads (MP3, WAV, OGG, M4A, AAC up to 100MB)
+const ALLOWED_AUDIO_EXTS = ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm'];
+const audioStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    fs.mkdirSync(AUDIO_UPLOADS_DIR, { recursive: true });
+    cb(null, AUDIO_UPLOADS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.mp3';
+    const safeExt = ALLOWED_AUDIO_EXTS.includes(ext) ? ext : '.mp3';
+    const base = slugify(path.basename(file.originalname || 'musik', ext)) || 'standby-music';
+    cb(null, `${base}-${Date.now()}${safeExt}`);
+  }
+});
+
+const uploadAudio = multer({
+  storage: audioStorage,
+  limits: { fileSize: 100 * 1024 * 1024 }, // 100 MB
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (
+      (file.mimetype && (file.mimetype.startsWith('audio/') || file.mimetype === 'application/octet-stream')) ||
+      ALLOWED_AUDIO_EXTS.includes(ext)
+    ) {
+      cb(null, true);
+    } else {
+      cb(new Error('Format musik tidak didukung. Gunakan MP3, WAV, OGG, M4A, atau AAC.'));
     }
   }
 });
@@ -918,21 +951,35 @@ function getPlayoutStandbyConfig() {
   try {
     const rows = db.prepare(`
       SELECT key, value FROM site_settings
-      WHERE key IN ('playout_standby_enabled', 'playout_standby_image', 'playout_standby_title', 'playout_standby_subtitle')
+      WHERE key IN (
+        'playout_standby_enabled',
+        'playout_standby_image',
+        'playout_standby_title',
+        'playout_standby_subtitle',
+        'playout_standby_audio',
+        'playout_standby_volume',
+        'playout_standby_loop'
+      )
     `).all();
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return {
       enabled: map.playout_standby_enabled === '1',
       image_url: (map.playout_standby_image || '/images/studio-live.jpg').trim() || '/images/studio-live.jpg',
       title: (map.playout_standby_title || 'STANDBY — SIARAN SEGERA DIMULAI').trim(),
-      subtitle: (map.playout_standby_subtitle || 'TV Maluku Online • Televisi Terpercaya Maluku').trim()
+      subtitle: (map.playout_standby_subtitle || 'TV Maluku Online • Televisi Terpercaya Maluku').trim(),
+      audio_url: (map.playout_standby_audio || '').trim(),
+      audio_volume: Math.max(0, Math.min(100, parseInt(map.playout_standby_volume, 10) || 80)),
+      audio_loop: map.playout_standby_loop !== '0'
     };
   } catch {
     return {
       enabled: false,
       image_url: '/images/studio-live.jpg',
       title: 'STANDBY — SIARAN SEGERA DIMULAI',
-      subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku'
+      subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku',
+      audio_url: '',
+      audio_volume: 80,
+      audio_loop: true
     };
   }
 }
@@ -1347,6 +1394,21 @@ app.post('/api/admin/upload', requireAdmin, upload.single('image'), (req, res) =
   res.json({ url, filename: req.file.filename });
 });
 
+// Audio / Music upload endpoint for Standby Foto & Radio
+app.post('/api/admin/upload-audio', requireAdmin, (req, res) => {
+  uploadAudio.single('audio')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Gagal mengunggah file musik.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Tidak ada file musik yang dipilih.' });
+    }
+    const url = `/uploads/audio/${req.file.filename}`;
+    logActivity(req.admin, 'UPLOAD', 'audio', `Mengunggah musik standby ${req.file.filename}`);
+    res.json({ url, filename: req.file.filename });
+  });
+});
+
 // Video upload endpoint for Playout Client (handles large broadcast files up to 5GB)
 app.post('/api/admin/upload-video', requireAdmin, (req, res) => {
   uploadVideo.single('video')(req, res, (err) => {
@@ -1438,19 +1500,24 @@ app.get('/api/admin/playout', requireAdmin, (_req, res) => {
 
 app.put('/api/admin/playout/standby', requireAdmin, (req, res) => {
   try {
-    const { enabled, image_url, title, subtitle } = req.body || {};
+    const { enabled, image_url, title, subtitle, audio_url, audio_volume, audio_loop } = req.body || {};
     const upsert = db.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     if (enabled !== undefined) upsert.run('playout_standby_enabled', enabled ? '1' : '0');
     if (image_url !== undefined) upsert.run('playout_standby_image', String(image_url || '/images/studio-live.jpg').trim());
     if (title !== undefined) upsert.run('playout_standby_title', String(title || 'STANDBY — SIARAN SEGERA DIMULAI').trim());
     if (subtitle !== undefined) upsert.run('playout_standby_subtitle', String(subtitle || 'TV Maluku Online • Televisi Terpercaya Maluku').trim());
+    if (audio_url !== undefined) upsert.run('playout_standby_audio', String(audio_url || '').trim());
+    if (audio_volume !== undefined) upsert.run('playout_standby_volume', String(Math.max(0, Math.min(100, parseInt(audio_volume, 10) || 80))));
+    if (audio_loop !== undefined) upsert.run('playout_standby_loop', audio_loop ? '1' : '0');
 
     const standby = getPlayoutStandbyConfig();
     logActivity(
       req.admin,
       'PLAYOUT_STANDBY',
       'playout_state',
-      standby.enabled ? `Mode Standby Foto AKTIF (${standby.image_url})` : 'Mode Standby Foto DIMATIKAN (Kembali ke Siaran)'
+      standby.enabled
+        ? `Mode Standby Foto${standby.audio_url ? ' + Musik' : ''} AKTIF (${standby.image_url})`
+        : 'Mode Standby Foto DIMATIKAN (Kembali ke Siaran)'
     );
     const snap = computeAndAdvancePlayout();
     const mediaLibrary = db.prepare('SELECT * FROM playout_media ORDER BY id DESC').all();
