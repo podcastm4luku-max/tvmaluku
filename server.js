@@ -3956,7 +3956,7 @@ function stopAllBroadcastProcesses() {
 }
 
 // --- Admin Broadcast I/O Endpoints (vMix / OBS & YouTube / Facebook Live) ---
-app.get('/api/admin/broadcast/io', requireAdmin, (_req, res) => {
+app.get('/api/admin/broadcast/io', requireAdmin, (req, res) => {
   const inputs = db.prepare('SELECT * FROM broadcast_inputs ORDER BY id ASC').all();
   const outputs = db.prepare('SELECT * FROM broadcast_outputs ORDER BY id ASC').all().map((o) => {
     const rt = outputRuntime.get(o.id);
@@ -3968,12 +3968,36 @@ app.get('/api/admin/broadcast/io', requireAdmin, (_req, res) => {
     };
   });
   const lanIps = getLanIpv4List();
+  const pin = getStudioCameraPin();
+  const configuredPublicBase = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const reqProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const isHostedReq = isHostedEnvironment || (reqHost && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(reqHost));
+  const publicBase = configuredPublicBase || publicTunnel.url || (isHostedReq && reqHost ? `${reqProto}://${reqHost}` : `http://localhost:${PORT}`);
+
+  const { list: camList } = getActiveCameraSummary();
+  const vmixHpCam = camList.find((c) => c.id === 'vmix-hp' && c.live) || camList.find((c) => c.live && c.id !== 'vmix-vcam');
+  const vmixMobileUrl = `${publicBase}/vmix-mobile/?pin=${pin}`;
+  const vmixReceiverUrl = `${publicBase}/vmix-mobile/receiver.html?cam=${encodeURIComponent(vmixHpCam ? vmixHpCam.id : 'vmix-hp')}`;
+
   res.json({
     ffmpegAvailable: !!FFMPEG_BIN,
+    isHosted: isHostedReq,
     lanIps,
-    rtmpServerUrl: `rtmp://${lanIps[0]}:${rtmpIngest.port}/live`,
-    cleanOutUrl: `http://localhost:${PORT}/playout-out`,
-    cleanOutLanUrl: `http://${lanIps[0]}:${PORT}/playout-out`,
+    rtmpServerUrl: isHostedReq ? vmixMobileUrl : `rtmp://${lanIps[0]}:${rtmpIngest.port}/live`,
+    cleanOutUrl: `${publicBase}/playout-out/`,
+    cleanOutLanUrl: isHostedReq ? vmixReceiverUrl : `http://${lanIps[0]}:${PORT}/playout-out`,
+    vmixMobile: {
+      live: Boolean(vmixHpCam && vmixHpCam.live),
+      camId: vmixHpCam ? vmixHpCam.id : 'vmix-hp',
+      label: vmixHpCam ? vmixHpCam.label : 'vMix Mobile HP',
+      resolution: vmixHpCam ? vmixHpCam.resolution : '720p HD',
+      fps: vmixHpCam ? vmixHpCam.fps : 0,
+      streamUrl: vmixHpCam ? vmixHpCam.streamUrl : 'webrtc://vmix-hp',
+      snapshotUrl: vmixHpCam ? vmixHpCam.snapshotUrl : '/api/camera/snapshot.jpg?cam=vmix-hp',
+      appUrl: vmixMobileUrl,
+      receiverUrl: vmixReceiverUrl
+    },
     rtmpIngest: {
       status: rtmpIngest.status,
       streamKey: rtmpIngest.streamKey,
@@ -4006,21 +4030,41 @@ app.post('/api/admin/broadcast/rtmp-ingest/stop', requireAdmin, (req, res) => {
 app.post('/api/admin/broadcast/input-to-playout', requireAdmin, (req, res) => {
   try {
     const { title, media_type, media_url, play_now } = req.body || {};
-    const useType = ['hls', 'camera', 'mp4', 'youtube'].includes(media_type) ? media_type : 'hls';
-    const useUrl = (media_url || rtmpIngest.hlsUrl || '/live-hls/vmix/index.m3u8').trim();
-    const useTitle = (title || 'Live Studio vMix / OBS').trim();
+    const { list: camList } = getActiveCameraSummary();
+    const vmixHpCam = camList.find((c) => c.id === 'vmix-hp' && c.live) || camList.find((c) => c.live && c.id !== 'vmix-vcam');
+    const localVcamLive = camList.some((c) => c.id === 'vmix-vcam' && c.live);
+
+    let useType = ['hls', 'camera', 'mp4', 'youtube'].includes(media_type) ? media_type : 'hls';
+    let useUrl = (media_url || rtmpIngest.hlsUrl || '/live-hls/vmix/index.m3u8').trim();
+    let useTitle = (title || 'Live Studio vMix / OBS').trim();
+    let useThumb = '/images/studio-live.jpg';
+
+    // Auto-route to active vMix Mobile feed when RTMP/local vCam isn't active (especially on cPanel hosting!)
+    if (vmixHpCam && ((useType === 'hls' && rtmpIngest.status !== 'LIVE') || (useUrl === 'webrtc://vmix-vcam' && !localVcamLive))) {
+      useType = 'camera';
+      useUrl = vmixHpCam.streamUrl;
+      useTitle = (title && title !== 'Live Studio vMix / OBS' && title !== 'Live Studio vMix / OBS VirtualCam')
+        ? title.trim()
+        : (vmixHpCam.label || 'LIVE vMix Mobile — TV Maluku Online');
+      useThumb = vmixHpCam.snapshotUrl || '/api/camera/snapshot.jpg?cam=vmix-hp';
+    } else if (useUrl.startsWith('webrtc://')) {
+      const cid = useUrl.replace('webrtc://', '').trim() || 'vmix-hp';
+      useThumb = `/api/camera/snapshot.jpg?cam=${encodeURIComponent(cid)}`;
+    }
+
     const fname = `LIVE_VMIX_OBS_${(slugify(useTitle) || 'IN').toUpperCase().slice(0, 24)}.${useType === 'camera' ? 'live' : 'm3u8'}`;
 
     let mediaId = null;
     const ex = db.prepare('SELECT id FROM playout_media WHERE media_url = ?').get(useUrl);
     if (ex) {
       mediaId = ex.id;
-      db.prepare('UPDATE playout_media SET title = ?, filename = ?, media_type = ? WHERE id = ?').run(useTitle, fname, useType, mediaId);
+      db.prepare('UPDATE playout_media SET title = ?, filename = ?, media_type = ?, thumbnail_url = ? WHERE id = ?')
+        .run(useTitle, fname, useType, useThumb, mediaId);
     } else {
       const mRes = db.prepare(`
         INSERT INTO playout_media (filename, title, category, media_type, media_url, thumbnail_url, duration_sec)
-        VALUES (?, ?, 'vMix / OBS Live', ?, ?, '/images/studio-live.jpg', 3600)
-      `).run(fname, useTitle, useType, useUrl);
+        VALUES (?, ?, 'vMix / OBS Live', ?, ?, ?, 3600)
+      `).run(fname, useTitle, useType, useUrl, useThumb);
       mediaId = Number(mRes.lastInsertRowid);
     }
 
@@ -4030,7 +4074,7 @@ app.post('/api/admin/broadcast/input-to-playout', requireAdmin, (req, res) => {
         title: useTitle,
         media_type: useType,
         media_url: useUrl,
-        thumbnail_url: '/images/studio-live.jpg',
+        thumbnail_url: useThumb,
         duration_sec: 3600,
         filename: fname,
         media_id: mediaId
@@ -4039,8 +4083,8 @@ app.post('/api/admin/broadcast/input-to-playout', requireAdmin, (req, res) => {
       const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM playout_items').get().m;
       const ins = db.prepare(`
         INSERT INTO playout_items (media_id, filename, title, category, media_type, media_url, thumbnail_url, duration_sec, sort_order, status)
-        VALUES (?, ?, ?, 'vMix / OBS Live', ?, ?, '/images/studio-live.jpg', 3600, ?, 'queued')
-      `).run(mediaId, fname, useTitle, useType, useUrl, maxOrder + 1);
+        VALUES (?, ?, ?, 'vMix / OBS Live', ?, ?, ?, 3600, ?, 'queued')
+      `).run(mediaId, fname, useTitle, useType, useUrl, useThumb, maxOrder + 1);
       itemId = Number(ins.lastInsertRowid);
     }
 

@@ -113,6 +113,7 @@
     clearInterval(cameraPollTimer);
     playoutPollTimer = null;
     cameraPollTimer = null;
+    if (tab !== 'broadcast-io') stopBioVmixMobilePreview();
 
     if (tab === 'overview') {
       loadOverview();
@@ -1992,6 +1993,14 @@
   let vcamHeartbeat = null;
   const vcamPeers = new Map();
 
+  let bioVmixMobileViewer = null;
+  function stopBioVmixMobilePreview() {
+    if (bioVmixMobileViewer) {
+      bioVmixMobileViewer.destroy();
+      bioVmixMobileViewer = null;
+    }
+  }
+
   async function loadBroadcastIo(silent = false) {
     try {
       const data = await api('/api/admin/broadcast/io');
@@ -2000,15 +2009,74 @@
       $('#bioCleanOutLanUrl').textContent = data.cleanOutLanUrl;
 
       const ing = data.rtmpIngest || {};
+      const vm = data.vmixMobile || {};
       const stEl = $('#bioRtmpStatus');
       if (stEl) {
-        stEl.textContent = ing.status === 'LIVE' ? '● LIVE vMix/OBS' : ing.status === 'LISTENING' ? 'MENUNGGU vMix/OBS' : ing.status || 'STOPPED';
-        stEl.className = `status-pill ${ing.status === 'LIVE' ? 'live' : ing.status === 'LISTENING' ? 'ok' : 'off'}`;
+        if (ing.status === 'LIVE') {
+          stEl.textContent = '● LIVE vMix/OBS';
+          stEl.className = 'status-pill live';
+        } else if (vm.live) {
+          stEl.textContent = '● LIVE vMix MOBILE';
+          stEl.className = 'status-pill live';
+        } else if (ing.status === 'LISTENING') {
+          stEl.textContent = 'MENUNGGU vMix/OBS';
+          stEl.className = 'status-pill ok';
+        } else {
+          stEl.textContent = data.isHosted ? 'SIAP vMix MOBILE' : (ing.status || 'STOPPED');
+          stEl.className = data.isHosted ? 'status-pill ok' : 'status-pill off';
+        }
       }
       const logEl = $('#bioRtmpLog');
       if (logEl) {
-        const stats = ing.status === 'LIVE' ? ` [FPS: ${ing.fps || '-'} • Bitrate: ${ing.bitrate || '-'}]` : '';
-        logEl.textContent = `${ing.lastLog || 'Siap menerima stream RTMP dari vMix / OBS.'}${stats}`;
+        if (ing.status === 'LIVE') {
+          logEl.textContent = `${ing.lastLog || 'LIVE RTMP vMix/OBS'} [FPS: ${ing.fps || '-'} • Bitrate: ${ing.bitrate || '-'}]`;
+        } else if (vm.live) {
+          logEl.textContent = `● Terhubung dari vMix Mobile (${vm.label} • ${vm.resolution || '720p HD'} • 30 FPS) — Klik "Masuk Ch 1" atau "Tayangkan ON AIR"!`;
+        } else if (data.isHosted) {
+          logEl.textContent = `Terhubung ke vMix Mobile (${vm.appUrl}) • Receiver vMix/OBS PC: ${vm.receiverUrl}`;
+        } else {
+          logEl.textContent = ing.lastLog || 'Siap menerima stream RTMP dari vMix / OBS atau vMix Mobile.';
+        }
+      }
+
+      // Auto-preview live vMix Mobile feed inside the existing 16:9 Full HD monitor when local PC VirtualCam is idle!
+      if (!vcamStream) {
+        const vEl = $('#bioVcamVideo');
+        const vSt = $('#bioVcamStatus');
+        const vBadge = $('#bioVcamResBadge');
+        if (vm.live && window.TvWebRtcViewer && vEl) {
+          if (vSt) {
+            vSt.textContent = '● LIVE vMix MOBILE';
+            vSt.className = 'status-pill live';
+          }
+          if (vBadge) {
+            vBadge.textContent = `vMix Mobile • ${vm.label} • ${vm.resolution || '720p HD'} • 16:9`;
+          }
+          if (!bioVmixMobileViewer || bioVmixMobileViewer.camId !== vm.camId) {
+            stopBioVmixMobilePreview();
+            bioVmixMobileViewer = window.TvWebRtcViewer.create(vm.camId, vEl, {
+              muted: true,
+              onStream: (stream) => {
+                vEl.hidden = !stream;
+              },
+              onOffline: () => {
+                stopBioVmixMobilePreview();
+                vEl.hidden = false;
+                if (vSt) { vSt.textContent = 'STANDBY'; vSt.className = 'status-pill off'; }
+              }
+            });
+          }
+        } else {
+          stopBioVmixMobilePreview();
+          if (vEl) vEl.hidden = false;
+          if (vSt && vSt.textContent.includes('MOBILE')) {
+            vSt.textContent = 'STANDBY';
+            vSt.className = 'status-pill off';
+          }
+          if (vBadge && vBadge.textContent.includes('vMix Mobile')) {
+            vBadge.textContent = 'Full HD 1920 × 1080 • 16:9';
+          }
+        }
       }
 
       // Render Output Cards once (or update only runtime status/telemetry while user edits Stream Keys!)
@@ -2180,6 +2248,7 @@
   }
 
   async function startVirtualCamBroadcast() {
+    stopBioVmixMobilePreview();
     stopVirtualCamBroadcast(false);
     const vId = $('#bioVcamVideoSelect').value;
     const aId = $('#bioVcamAudioSelect').value;
