@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vMix / OBS Clean Receiver — TV Maluku Online</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+    }
+    video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+    .standby {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #111827 0%, #020617 100%);
+      color: #f8fafc;
+      text-align: center;
+      gap: 10px;
+      z-index: 1;
+    }
+    .standby[hidden] { display: none; }
+    .badge {
+      background: #dc2626;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 800;
+      padding: 5px 14px;
+      border-radius: 999px;
+      letter-spacing: 0.8px;
+    }
+    h1 { margin: 0; font-size: 28px; font-weight: 900; letter-spacing: 0.6px; }
+    p { margin: 0; font-size: 14px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="standby" id="standbySlate">
+      <span class="badge">vMix / OBS CLEAN INPUT</span>
+      <h1>TV MALUKU ONLINE</h1>
+      <p id="statusTxt">Menunggu sinyal dari aplikasi vMix Mobile HP...</p>
+    </div>
+    <video id="rxVideo" autoplay playsinline hidden></video>
+  </div>
+
+  <script src="/js/webrtc-viewer.js"></script>
+  <script>
+    (() => {
+      const params = new URLSearchParams(window.location.search);
+      const camId = (params.get('cam') || 'vmix-hp').trim() || 'vmix-hp';
+      const mutedParam = params.get('muted') === '1';
+      const videoEl = document.getElementById('rxVideo');
+      const standby = document.getElementById('standbySlate');
+      const statusTxt = document.getElementById('statusTxt');
+      statusTxt.textContent = `Menunggu sinyal dari vMix Mobile (Channel: ${camId})...`;
+
+      window.TvWebRtcViewer.create(camId, videoEl, {
+        muted: mutedParam,
+        onStream: (stream) => {
+          standby.hidden = true;
+          videoEl.hidden = !stream;
+        },
+        onOffline: () => {
+          videoEl.hidden = true;
+          standby.hidden = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

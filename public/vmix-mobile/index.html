@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="vMix Maluku" />
+  <title>vMix Mobile — TV Maluku Online</title>
+  <link rel="manifest" href="/vmix-mobile/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/vmix-mobile/icon.svg" />
+  <link rel="apple-touch-icon" href="/vmix-mobile/icon.svg" />
+  <link rel="stylesheet" href="/vmix-mobile/style.css" />
+</head>
+<body>
+  <div class="vmix-app">
+    <!-- TOP BAR -->
+    <header class="vmix-topbar">
+      <div class="vmix-brand">
+        <img src="/vmix-mobile/icon.svg" alt="vMix Maluku" class="brand-icon" />
+        <div class="brand-text">
+          <strong>vMix MOBILE</strong>
+          <span>TV Maluku Online • Database Sync</span>
+        </div>
+      </div>
+
+      <div class="vmix-status-strip">
+        <span id="liveStatusPill" class="pill pill-standby">STANDBY</span>
+        <span id="liveTimerBadge" class="pill pill-mono">00:00:00</span>
+        <span id="witClockBadge" class="pill pill-mono">00:00:00 WIT</span>
+      </div>
+
+      <div class="vmix-top-actions">
+        <button type="button" id="btnGoLive" class="btn btn-live">● STREAM</button>
+        <button type="button" id="btnRecord" class="btn btn-rec">⏺ REC</button>
+        <button type="button" id="btnConnectModal" class="btn btn-dark">🔗 vMix / OBS</button>
+        <button type="button" id="btnInstallPwa" class="btn btn-blue" hidden>📲 Pasang HP</button>
+      </div>
+    </header>
+
+    <!-- DUAL MONITORS + TRANSITIONS -->
+    <section class="monitors-grid">
+      <!-- PREVIEW (ORANGE) -->
+      <div class="monitor-card monitor-pvw">
+        <div class="monitor-head pvw-head">
+          <span>PREVIEW (PVW)</span>
+          <span id="pvwLabel" class="mon-src-label">1: Kamera Belakang</span>
+        </div>
+        <div class="monitor-screen">
+          <canvas id="pvwCanvas" width="640" height="360"></canvas>
+        </div>
+      </div>
+
+      <!-- TRANSITIONS CENTER -->
+      <div class="trans-bar">
+        <button type="button" id="btnCut" class="trans-btn trans-cut">CUT</button>
+        <button type="button" id="btnFade" class="trans-btn trans-fade">FADE</button>
+        <button type="button" id="btnWipe" class="trans-btn trans-wipe">WIPE</button>
+        <button type="button" id="btnFtb" class="trans-btn trans-ftb">FTB</button>
+      </div>
+
+      <!-- PROGRAM (GREEN / RED ON AIR) -->
+      <div class="monitor-card monitor-pgm" id="pgmCard">
+        <div class="monitor-head pgm-head" id="pgmHead">
+          <span id="pgmTitleTag">PROGRAM (PGM)</span>
+          <span id="pgmLabel" class="mon-src-label">6: Standby TV Maluku</span>
+        </div>
+        <div class="monitor-screen">
+          <canvas id="pgmCanvas" width="1280" height="720"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- OVERLAY CONTROLS & AUDIO MIXER STRIP -->
+    <section class="control-strip">
+      <div class="overlay-bar">
+        <span class="strip-title">OVERLAY:</span>
+        <button type="button" class="ov-btn active" data-ov="logo">1. Logo LIVE</button>
+        <button type="button" class="ov-btn active" data-ov="lower3rd">2. Lower 3rd</button>
+        <button type="button" class="ov-btn" data-ov="ticker">3. Ticker</button>
+        <button type="button" class="ov-btn active" data-ov="clock">4. Jam WIT</button>
+        <button type="button" id="btnToggleOverlayEditor" class="ov-btn ov-edit">✎ Edit Teks</button>
+      </div>
+
+      <div class="audio-bar">
+        <button type="button" id="btnMicToggle" class="ov-btn active">🎙️ Mic ON</button>
+        <label class="gain-wrap">
+          <span>Mic</span>
+          <input type="range" id="micGainSlider" min="0" max="150" value="100" />
+        </label>
+        <div class="vu-meter" title="Audio Level">
+          <div id="vuFill" class="vu-fill"></div>
+        </div>
+        <select id="qualitySelect" class="mini-select" title="Kualitas Output PGM">
+          <option value="720" selected>720p HD (30fps)</option>
+          <option value="1080">1080p Full HD</option>
+          <option value="480">480p Hemat 4G</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- COLLAPSIBLE OVERLAY TEXT EDITOR -->
+    <section id="overlayEditorPanel" class="overlay-editor" hidden>
+      <div class="editor-grid">
+        <label>
+          <span>Judul Siaran (masuk ke DB Playout)</span>
+          <input type="text" id="broadcastTitleInput" value="LIVE vMix Mobile — TV Maluku Online" maxlength="68" />
+        </label>
+        <label>
+          <span>Lower Third — Nama / Judul Utama</span>
+          <input type="text" id="l3TitleInput" value="LAPORAN LANGSUNG REPORTER MALUKU" maxlength="64" />
+        </label>
+        <label>
+          <span>Lower Third — Lokasi / Jabatan</span>
+          <input type="text" id="l3SubInput" value="Ambon • Redaksi TV Maluku Online" maxlength="72" />
+        </label>
+        <label>
+          <span>Running Text / Breaking News Ticker</span>
+          <input type="text" id="tickerInput" value="BREAKING NEWS TV MALUKU ONLINE • SIARAN LANGSUNG DARI KOTA AMBON • PANTAU TERUS TV.MALUKU.DETIKAMBON.COM" maxlength="200" />
+        </label>
+      </div>
+    </section>
+
+    <!-- 6-CHANNEL vMix INPUT DECK -->
+    <section class="inputs-section">
+      <div class="inputs-head">
+        <strong>INPUT DECK (Ketuk = Preview • Tombol LIVE = Langsung ke Program)</strong>
+        <span id="dbSyncHint" class="db-hint">DB Playout: Mengecek...</span>
+      </div>
+      <div class="inputs-grid" id="inputsGrid">
+        <!-- Input 1: Rear Camera -->
+        <div class="input-tile is-pvw" data-input="cam_back">
+          <div class="tile-top">
+            <span class="tile-num">1</span>
+            <span class="tile-name">Kamera Belakang</span>
+            <button type="button" class="tile-take" data-take="cam_back">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <div class="tile-icon">📹</div>
+            <div class="tile-sub" id="statusCamBack">Tap untuk aktifkan kamera belakang HD</div>
+          </div>
+        </div>
+
+        <!-- Input 2: Front Camera -->
+        <div class="input-tile" data-input="cam_front">
+          <div class="tile-top">
+            <span class="tile-num">2</span>
+            <span class="tile-name">Kamera Depan</span>
+            <button type="button" class="tile-take" data-take="cam_front">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <div class="tile-icon">🤳</div>
+            <div class="tile-sub" id="statusCamFront">Tap untuk kamera selfie reporter</div>
+          </div>
+        </div>
+
+        <!-- Input 3: Image / Slide -->
+        <div class="input-tile" data-input="image_slide">
+          <div class="tile-top">
+            <span class="tile-num">3</span>
+            <span class="tile-name">Gambar / Slide</span>
+            <button type="button" class="tile-take" data-take="image_slide">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <img id="slideThumbPreview" class="tile-thumb" hidden alt="" />
+            <div class="tile-icon" id="slideIcon">🖼️</div>
+            <button type="button" id="btnPickImage" class="tile-pick-btn">Pilih Foto HP</button>
+            <input type="file" id="imageFileInput" accept="image/*" hidden />
+          </div>
+        </div>
+
+        <!-- Input 4: Local Video MP4 -->
+        <div class="input-tile" data-input="video_clip">
+          <div class="tile-top">
+            <span class="tile-num">4</span>
+            <span class="tile-name">Klip Video MP4</span>
+            <button type="button" class="tile-take" data-take="video_clip">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <div class="tile-icon">🎬</div>
+            <div class="tile-sub" id="statusVideoClip">Belum ada klip video</div>
+            <div class="tile-mini-row">
+              <button type="button" id="btnPickVideo" class="tile-pick-btn">Pilih Video</button>
+              <button type="button" id="btnVideoPlayPause" class="tile-pick-btn" hidden>▶/❚❚</button>
+            </div>
+            <input type="file" id="videoFileInput" accept="video/*" hidden />
+          </div>
+        </div>
+
+        <!-- Input 5: Playout TV Maluku DB -->
+        <div class="input-tile" data-input="playout_db">
+          <div class="tile-top">
+            <span class="tile-num">5</span>
+            <span class="tile-name">Playout DB TV Maluku</span>
+            <button type="button" class="tile-take" data-take="playout_db">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <img id="playoutDbThumb" class="tile-thumb" src="/images/studio-live.jpg" alt="" />
+            <div class="tile-sub" id="statusPlayoutDb">Sinkron Playout Ch 1</div>
+          </div>
+        </div>
+
+        <!-- Input 6: Color Bars / Standby Slate -->
+        <div class="input-tile is-pgm" data-input="slate">
+          <div class="tile-top">
+            <span class="tile-num">6</span>
+            <span class="tile-name">Standby / Color Bars</span>
+            <button type="button" class="tile-take" data-take="slate">LIVE</button>
+          </div>
+          <div class="tile-body">
+            <div class="tile-bars"></div>
+            <div class="tile-sub">SMPTE Standby TV Maluku</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- HIDDEN MEDIA ELEMENTS FOR COMPOSITOR -->
+  <video id="srcCamVideo" autoplay playsinline muted style="position:fixed;left:-9999px;width:2px;height:2px;"></video>
+  <video id="srcClipVideo" playsinline loop style="position:fixed;left:-9999px;width:2px;height:2px;"></video>
+  <img id="srcSlideImg" alt="" style="position:fixed;left:-9999px;width:2px;height:2px;" />
+  <img id="srcPlayoutImg" src="/images/studio-live.jpg" alt="" style="position:fixed;left:-9999px;width:2px;height:2px;" />
+
+  <!-- CONNECT TO vMix / OBS & DATABASE MODAL -->
+  <div id="connectModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🔗 Hubungkan ke vMix PC, OBS &amp; Database TV Maluku</h3>
+        <button type="button" id="btnCloseModal" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row">
+          <label>
+            <span>Server Website TV Maluku Online</span>
+            <input type="text" id="cfgServerUrl" value="https://tv.maluku.detikambon.com" />
+          </label>
+          <label>
+            <span>PIN Studio</span>
+            <input type="text" id="cfgPin" value="123456" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label>
+            <span>Channel ID (untuk vMix / OBS Receiver)</span>
+            <input type="text" id="cfgCamId" value="vmix-hp" />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="cfgAutoCut" checked />
+            <span>Otomatis tampil ON AIR di Halaman Utama &amp; Playout Ch 1</span>
+          </label>
+        </div>
+
+        <div class="link-box">
+          <div class="link-box-title">🖥️ 1. Input Langsung ke vMix PC &amp; OBS Studio (Web Browser / Browser Source 1920×1080)</div>
+          <p class="link-help">Tempel link ini di <strong>vMix → Add Input → Web Browser</strong> atau <strong>OBS → Browser Source</strong> (Resolusi 1920×1080). Feed vMix Mobile HP + Audio akan langsung masuk ke vMix/OBS PC lewat HTTPS!</p>
+          <div class="copy-row">
+            <code id="vmixReceiverUrl">https://tv.maluku.detikambon.com/vmix-mobile/receiver.html?cam=vmix-hp</code>
+            <button type="button" class="btn btn-blue" data-copy-target="vmixReceiverUrl">Salin</button>
+          </div>
+        </div>
+
+        <div class="link-box">
+          <div class="link-box-title">📺 2. Clean Playout Program Out (Channel 1 Database TV Maluku)</div>
+          <p class="link-help">Output bersih seluruh Playout Channel 1 dari database <code>tv.maluku.detikambon.com</code> untuk vMix / OBS / TV Digital:</p>
+          <div class="copy-row">
+            <code id="playoutOutUrl">https://tv.maluku.detikambon.com/playout-out/</code>
+            <button type="button" class="btn btn-blue" data-copy-target="playoutOutUrl">Salin</button>
+          </div>
+        </div>
+
+        <div class="link-box">
+          <div class="link-box-title">📲 3. Cara Pasang Aplikasi Ini di Layar Utama HP (Ringan &lt; 150 KB)</div>
+          <p class="link-help">
+            • <strong>Android (Chrome):</strong> Klik tombol <strong>📲 Pasang HP</strong> di kanan atas, atau menu titik tiga (⋮) → <strong>Install app / Tambahkan ke layar utama</strong>.<br />
+            • <strong>iPhone (Safari):</strong> Tekan ikon <strong>Share (↑)</strong> → pilih <strong>Add to Home Screen</strong>.
+          </p>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="btnSaveCfg" class="btn btn-live">Simpan Pengaturan</button>
+          <a href="/" class="btn btn-dark" style="text-decoration:none;">Buka Website Utama</a>
+          <a href="/admin" class="btn btn-dark" style="text-decoration:none;">Buka Admin Playout</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="vmix-toast" hidden></div>
+  <script src="/vmix-mobile/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "vMix Mobile — TV Maluku Online",
+  "short_name": "vMix Maluku",
+  "description": "Aplikasi vMix Switcher ringan di HP yang terhubung langsung ke Database Playout TV Maluku Online, vMix PC, dan OBS Studio.",
+  "start_url": "/vmix-mobile/",
+  "scope": "/vmix-mobile/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/vmix-mobile/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
