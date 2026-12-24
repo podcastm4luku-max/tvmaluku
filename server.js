@@ -914,6 +914,29 @@ app.get('/api/analytics/live', (_req, res) => {
 });
 
 // Public real-time Playout sync endpoint for Homepage & Fullscreen TV (/live)
+function getPlayoutStandbyConfig() {
+  try {
+    const rows = db.prepare(`
+      SELECT key, value FROM site_settings
+      WHERE key IN ('playout_standby_enabled', 'playout_standby_image', 'playout_standby_title', 'playout_standby_subtitle')
+    `).all();
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    return {
+      enabled: map.playout_standby_enabled === '1',
+      image_url: (map.playout_standby_image || '/images/studio-live.jpg').trim() || '/images/studio-live.jpg',
+      title: (map.playout_standby_title || 'STANDBY — SIARAN SEGERA DIMULAI').trim(),
+      subtitle: (map.playout_standby_subtitle || 'TV Maluku Online • Televisi Terpercaya Maluku').trim()
+    };
+  } catch {
+    return {
+      enabled: false,
+      image_url: '/images/studio-live.jpg',
+      title: 'STANDBY — SIARAN SEGERA DIMULAI',
+      subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku'
+    };
+  }
+}
+
 app.get('/api/playout/now', (_req, res) => {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -923,6 +946,7 @@ app.get('/api/playout/now', (_req, res) => {
       channel_name: snap.state.channel_name,
       status: snap.state.status,
       loop_playlist: !!snap.state.loop_playlist,
+      standby: getPlayoutStandbyConfig(),
       currentItem: snap.currentItem,
       nextItem: snap.nextItem,
       elapsedSec: snap.elapsedSec,
@@ -1047,6 +1071,7 @@ app.get('/api/home', (req, res) => {
         channel_name: snap.state.channel_name,
         status: snap.state.status,
         loop_playlist: !!snap.state.loop_playlist,
+        standby: getPlayoutStandbyConfig(),
         currentItem: snap.currentItem,
         nextItem: snap.nextItem,
         elapsedSec: snap.elapsedSec,
@@ -1405,7 +1430,31 @@ app.get('/api/admin/playout', requireAdmin, (_req, res) => {
   try {
     const snap = computeAndAdvancePlayout();
     const mediaLibrary = db.prepare('SELECT * FROM playout_media ORDER BY id DESC').all();
-    res.json({ ...snap, autoLiveTerkini: isAutoLiveTerkiniEnabled(), mediaLibrary });
+    res.json({ ...snap, autoLiveTerkini: isAutoLiveTerkiniEnabled(), standby: getPlayoutStandbyConfig(), mediaLibrary });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/admin/playout/standby', requireAdmin, (req, res) => {
+  try {
+    const { enabled, image_url, title, subtitle } = req.body || {};
+    const upsert = db.prepare('INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    if (enabled !== undefined) upsert.run('playout_standby_enabled', enabled ? '1' : '0');
+    if (image_url !== undefined) upsert.run('playout_standby_image', String(image_url || '/images/studio-live.jpg').trim());
+    if (title !== undefined) upsert.run('playout_standby_title', String(title || 'STANDBY — SIARAN SEGERA DIMULAI').trim());
+    if (subtitle !== undefined) upsert.run('playout_standby_subtitle', String(subtitle || 'TV Maluku Online • Televisi Terpercaya Maluku').trim());
+
+    const standby = getPlayoutStandbyConfig();
+    logActivity(
+      req.admin,
+      'PLAYOUT_STANDBY',
+      'playout_state',
+      standby.enabled ? `Mode Standby Foto AKTIF (${standby.image_url})` : 'Mode Standby Foto DIMATIKAN (Kembali ke Siaran)'
+    );
+    const snap = computeAndAdvancePlayout();
+    const mediaLibrary = db.prepare('SELECT * FROM playout_media ORDER BY id DESC').all();
+    res.json({ ...snap, autoLiveTerkini: isAutoLiveTerkiniEnabled(), standby, mediaLibrary });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1519,20 +1568,33 @@ app.post('/api/admin/playout/control', requireAdmin, (req, res) => {
 
 app.post('/api/admin/playout/items', requireAdmin, (req, res) => {
   try {
-    const { media_id, filename, title, category, media_type, media_url, thumbnail_url, duration_sec } = req.body || {};
+    const {
+      media_id,
+      filename,
+      title,
+      category,
+      media_type,
+      media_url,
+      thumbnail_url,
+      duration_sec,
+      after_item_id,
+      play_now,
+      save_to_library
+    } = req.body || {};
     let clip = { filename, title, category, media_type, media_url, thumbnail_url, duration_sec };
+    let resolvedMediaId = media_id ? Number(media_id) : null;
 
-    if (media_id) {
-      const m = db.prepare('SELECT * FROM playout_media WHERE id = ?').get(Number(media_id));
+    if (resolvedMediaId) {
+      const m = db.prepare('SELECT * FROM playout_media WHERE id = ?').get(resolvedMediaId);
       if (!m) return res.status(404).json({ error: 'Media tidak ditemukan di Clip Bin.' });
       clip = {
-        filename: m.filename,
-        title: m.title,
-        category: m.category,
-        media_type: m.media_type,
-        media_url: m.media_url,
-        thumbnail_url: m.thumbnail_url,
-        duration_sec: m.duration_sec
+        filename: filename || m.filename,
+        title: title || m.title,
+        category: category || m.category,
+        media_type: media_type || m.media_type,
+        media_url: media_url !== undefined && media_url !== '' ? media_url : m.media_url,
+        thumbnail_url: thumbnail_url || m.thumbnail_url,
+        duration_sec: duration_sec || m.duration_sec
       };
     }
 
@@ -1540,27 +1602,65 @@ app.post('/api/admin/playout/items', requireAdmin, (req, res) => {
       return res.status(400).json({ error: 'Nama file atau judul program wajib diisi.' });
     }
 
-    const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM playout_items').get().m;
     const validType = ['mp4', 'youtube', 'hls', 'studio', 'camera'].includes(clip.media_type) ? clip.media_type : 'studio';
     const dur = Math.max(5, parseInt(clip.duration_sec, 10) || 30);
+    const finalFile = (clip.filename || clip.title).trim();
+    const finalTitle = (clip.title || clip.filename).trim();
+    const finalCat = (clip.category || 'Program').trim();
+    const finalUrl = String(clip.media_url || '').trim();
+    const finalThumb = (clip.thumbnail_url || '/images/studio-live.jpg').trim();
+
+    if (!resolvedMediaId && save_to_library) {
+      const mRes = db.prepare(`
+        INSERT INTO playout_media (filename, title, category, media_type, media_url, thumbnail_url, duration_sec)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(finalFile, finalTitle, finalCat, validType, finalUrl, finalThumb, dur);
+      resolvedMediaId = Number(mRes.lastInsertRowid);
+    }
+
+    let insertOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM playout_items').get().m + 1;
+    if (after_item_id) {
+      const anchor = db.prepare('SELECT id, sort_order FROM playout_items WHERE id = ?').get(Number(after_item_id));
+      if (anchor) {
+        db.prepare('UPDATE playout_items SET sort_order = sort_order + 1 WHERE sort_order > ?').run(anchor.sort_order);
+        insertOrder = anchor.sort_order + 1;
+      }
+    }
 
     const result = db.prepare(`
       INSERT INTO playout_items (media_id, filename, title, category, media_type, media_url, thumbnail_url, duration_sec, sort_order, status)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
     `).run(
-      media_id ? Number(media_id) : null,
-      (clip.filename || clip.title).trim(),
-      (clip.title || clip.filename).trim(),
-      clip.category || 'Program',
+      resolvedMediaId,
+      finalFile,
+      finalTitle,
+      finalCat,
       validType,
-      clip.media_url || '',
-      clip.thumbnail_url || '/images/studio-live.jpg',
+      finalUrl,
+      finalThumb,
       dur,
-      maxOrder + 1
+      insertOrder
     );
 
-    const created = db.prepare('SELECT * FROM playout_items WHERE id = ?').get(result.lastInsertRowid);
-    logActivity(req.admin, 'CREATE', 'playout_items', `Menambah ke Channel 1: ${created.filename} (${dur}d)`);
+    const newItemId = Number(result.lastInsertRowid);
+    if (play_now) {
+      // Turn off standby photo automatically when operator cuts breaking broadcast ON AIR!
+      db.prepare("INSERT INTO site_settings (key, value) VALUES ('playout_standby_enabled', '0') ON CONFLICT(key) DO UPDATE SET value = '0'").run();
+      const items = db.prepare('SELECT id FROM playout_items ORDER BY sort_order ASC, id ASC').all();
+      const targetIdx = items.findIndex((x) => x.id === newItemId);
+      const upd = db.prepare('UPDATE playout_items SET status = ? WHERE id = ?');
+      items.forEach((x, idx) => upd.run(idx < targetIdx ? 'played' : idx === targetIdx ? 'playing' : 'queued', x.id));
+      db.prepare(`
+        UPDATE playout_state
+        SET status = 'PLAYING', is_enabled = 1, current_item_id = ?, started_at_ms = ?, paused_offset_sec = 0,
+            updated_at = datetime('now', 'localtime')
+        WHERE id = 1
+      `).run(newItemId, Date.now());
+    }
+
+    const created = db.prepare('SELECT * FROM playout_items WHERE id = ?').get(newItemId);
+    const note = after_item_id ? `Menyisipkan di sela siaran (Ch 1): ${created.filename}` : `Menambah ke Channel 1: ${created.filename} (${dur}d)`;
+    logActivity(req.admin, 'CREATE', 'playout_items', note);
     res.status(201).json(created);
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -287,6 +287,27 @@
   }
 
   function applyPlayoutSync(po, forceStart = false) {
+    // Mode Standby Foto: tampilkan foto standby penuh di TV Digital saat gambar siaran belum siap!
+    if (po && po.standby && po.standby.enabled) {
+      const sbImg = po.standby.image_url || '/images/studio-live.jpg';
+      if (state.webrtcViewer) { state.webrtcViewer.destroy(); state.webrtcViewer = null; }
+      if (state.hls) { state.hls.destroy(); state.hls = null; }
+      const v = $('#tvVideo');
+      const ifr = $('#tvIframe');
+      if (v) { v.pause(); v.hidden = true; }
+      if (ifr) { ifr.hidden = true; ifr.src = ''; }
+      $('#tvCenterBtn').hidden = true;
+      $('#tvStage').classList.remove('sim-playing');
+      const poster = $('#tvPoster');
+      if (poster && !poster.src.endsWith(sbImg)) poster.src = sbImg;
+      state.activePlayoutItemId = null;
+      const badge = $('#tvLiveBadge');
+      badge.classList.add('offline');
+      $('#tvLiveText').textContent = 'STANDBY';
+      renderEpg();
+      return;
+    }
+
     const item = po.currentItem;
     const next = po.nextItem;
     if (!item) return;

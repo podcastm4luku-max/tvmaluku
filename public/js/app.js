@@ -206,7 +206,43 @@
   }
 
   function applyPlayoutToHero(po) {
-    if (!po || !po.enabled || !po.currentItem || po.status === 'STOPPED') return;
+    if (!po || !po.enabled) return;
+
+    // Mode Standby Foto: tampilkan foto standby bersih saat gambar siaran belum siap!
+    if (po.standby && po.standby.enabled) {
+      const sbImg = po.standby.image_url || '/images/studio-live.jpg';
+      const poster = $('#livePoster');
+      if (state.webrtcViewer) {
+        state.webrtcViewer.destroy();
+        state.webrtcViewer = null;
+      }
+      if (state.hls) {
+        state.hls.destroy();
+        state.hls = null;
+      }
+      const videoEl = $('#liveVideo');
+      const iframeEl = $('#liveIframe');
+      const playBtn = $('#heroPlayBtn');
+      const simBar = $('#simControls');
+      if (videoEl) { videoEl.pause(); videoEl.hidden = true; }
+      if (iframeEl) { iframeEl.hidden = true; iframeEl.src = ''; }
+      if (playBtn) playBtn.hidden = true;
+      if (simBar) simBar.hidden = true;
+      $('#heroStage')?.classList.remove('sim-playing');
+      if (poster && !poster.src.endsWith(sbImg)) {
+        poster.src = sbImg;
+      }
+      state.activePlayoutItemId = null;
+      state.isPlayingLive = false;
+      const pill = $('#liveBadgePill');
+      if (pill) pill.classList.add('offline');
+      const lbl = $('#liveStatusLabel');
+      if (lbl) lbl.textContent = 'STANDBY';
+      renderSchedules();
+      return;
+    }
+
+    if (!po.currentItem || po.status === 'STOPPED') return;
     const item = po.currentItem;
     const next = po.nextItem;
     const changed = state.activePlayoutItemId !== item.id;

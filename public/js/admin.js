@@ -192,8 +192,22 @@
     const statusLabel = st.status === 'PLAYING' ? 'PLAY' : st.status === 'PAUSED' ? 'PAUSE' : 'STOP';
     $('#poChannelTitle').textContent = `[${st.channel_name || 'Channel 1'} - ${statusLabel}]`;
     $('#poDigitalClock').textContent = data.serverWitClock || '00.00.00';
-    $('#poLinkStatus').textContent = st.is_enabled ? 'Link OK • ON AIR' : 'Link Standby';
-    $('#poLinkStatus').style.color = st.is_enabled ? '#4ade80' : '#fbbf24';
+    const standby = data.standby || { enabled: false, image_url: '/images/studio-live.jpg', title: 'STANDBY — SIARAN SEGERA DIMULAI', subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku' };
+    state.playoutStandby = standby;
+    if (standby.enabled) {
+      $('#poLinkStatus').textContent = 'STANDBY FOTO AKTIF';
+      $('#poLinkStatus').style.color = '#fbbf24';
+    } else {
+      $('#poLinkStatus').textContent = st.is_enabled ? 'Link OK • ON AIR' : 'Link Standby';
+      $('#poLinkStatus').style.color = st.is_enabled ? '#4ade80' : '#fbbf24';
+    }
+
+    if ($('#poStandbyBtn') && $('#poStandbyLabel')) {
+      $('#poStandbyLabel').textContent = standby.enabled ? 'ON' : 'OFF';
+      $('#poStandbyBtn').classList.toggle('active', !!standby.enabled);
+      $('#poStandbyBtn').style.background = standby.enabled ? '#d97706' : '';
+      $('#poStandbyBtn').style.borderColor = standby.enabled ? '#fbbf24' : '';
+    }
 
     $('#poSyncLabel').textContent = st.is_enabled ? 'ON' : 'OFF';
     $('#poToggleSync').classList.toggle('active', !!st.is_enabled);
@@ -208,7 +222,9 @@
     state.playoutMedia = data.mediaLibrary || [];
 
     const cur = data.currentItem;
-    $('#poNowPlayingName').textContent = cur ? `${cur.filename} — ${cur.title}` : 'Belum ada klip di Channel 1';
+    $('#poNowPlayingName').textContent = standby.enabled
+      ? `🖼 MODE STANDBY FOTO — ${standby.title}`
+      : (cur ? `${cur.filename} — ${cur.title}` : 'Belum ada klip di Channel 1');
     $('#poCountdown').textContent = `-${fmtSec(data.remainingSec)}`;
     $('#poProgressFill').style.width = `${data.progressPct || 0}%`;
 
@@ -241,6 +257,7 @@
                   <div class="btn-row">
                     <button type="button" class="po-mini-btn" data-po-jump="${it.id}" title="Putar Sekarang">▶</button>
                     <button type="button" class="po-mini-btn" data-po-edit="${it.id}" title="Edit Klip">✎</button>
+                    <button type="button" class="po-mini-btn" data-po-insert="${it.id}" title="Sisipkan File / Siaran Terkini tepat di bawah baris ini" style="background:#0f766e;color:#fff;border-color:#0f766e;">+</button>
                     <button type="button" class="po-mini-btn" data-po-move="${it.id}:up" title="Naikkan">↑</button>
                     <button type="button" class="po-mini-btn" data-po-move="${it.id}:down" title="Turunkan">↓</button>
                     <button type="button" class="po-mini-btn danger" data-po-del="${it.id}" title="Hapus">✕</button>
@@ -256,6 +273,9 @@
     );
     $$('[data-po-edit]').forEach((b) =>
       b.addEventListener('click', () => openPlayoutEditModal('item', Number(b.dataset.poEdit)))
+    );
+    $$('[data-po-insert]').forEach((b) =>
+      b.addEventListener('click', () => openPlayoutInsertModal(Number(b.dataset.poInsert)))
     );
     $$('[data-po-move]').forEach((b) =>
       b.addEventListener('click', async () => {
@@ -352,11 +372,21 @@
         <div class="form-group"><label>Durasi Tayang (detik)</label><input type="number" name="duration_sec" value="${esc(item.duration_sec || 30)}" min="5" required /></div>
       </div>
       <div class="form-group">
-        <label>URL Video / Stream</label>
-        <input type="text" name="media_url" value="${esc(item.media_url || '')}" />
+        <label>Upload Video MP4 / File Pengganti (Opsional)</label>
+        <input type="file" id="poEditVideoFile" accept="video/*,.mp4,.webm,.mov,.mkv" />
+        <div id="poEditUploadProg" style="display:none;margin-top:6px;">
+          <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+            <div id="poEditUploadBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
+          </div>
+          <small id="poEditUploadText" style="color:#0f766e;font-weight:600;">0%</small>
+        </div>
       </div>
       <div class="form-group">
-        <label>Thumbnail</label>
+        <label>URL Video / Stream</label>
+        <input type="text" name="media_url" id="poEditMediaUrl" value="${esc(item.media_url || '')}" />
+      </div>
+      <div class="form-group">
+        <label>Thumbnail / Foto Tampilan</label>
         <div class="upload-inline">
           <input type="text" name="thumbnail_url" id="poEditThumb" value="${esc(item.thumbnail_url || '/images/studio-live.jpg')}" />
           <label class="btn-outline btn-upload">Upload<input type="file" accept="image/*" hidden data-upload-target="#poEditThumb" /></label>
@@ -373,6 +403,281 @@
         loadPlayout();
       }
     );
+
+    const editFileEl = $('#poEditVideoFile');
+    if (editFileEl) {
+      editFileEl.addEventListener('change', () => {
+        const file = editFileEl.files?.[0];
+        if (!file) return;
+        uploadVideoWithProgress(file, '#poEditUploadProg', '#poEditUploadBar', '#poEditUploadText', (res) => {
+          $('#poEditMediaUrl').value = res.url;
+          const form = $('#crudModalForm');
+          if (form?.media_type) form.media_type.value = 'mp4';
+          if (form?.filename && res.filename) form.filename.value = res.filename;
+          showToast('Video pengganti berhasil diunggah!');
+        });
+      });
+    }
+  }
+
+  function uploadVideoWithProgress(file, wrapSel, barSel, txtSel, onDone) {
+    const wrap = $(wrapSel);
+    const bar = $(barSel);
+    const txt = $(txtSel);
+    if (wrap) wrap.style.display = 'block';
+    if (bar) bar.style.width = '5%';
+    if (txt) txt.textContent = `Mengunggah ${file.name}... 0%`;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/playout/upload-video', true);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        if (bar) bar.style.width = `${pct}%`;
+        if (txt) txt.textContent = `Mengunggah ${file.name}... ${pct}%`;
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && data.url) {
+          if (bar) bar.style.width = '100%';
+          if (txt) txt.textContent = `✓ Selesai 100% — ${data.filename || file.name}`;
+          onDone(data);
+        } else {
+          if (txt) txt.textContent = `✕ Gagal: ${data.error || 'Upload error'}`;
+          showToast(data.error || 'Gagal mengunggah video.', true);
+        }
+      } catch {
+        if (txt) txt.textContent = '✕ Gagal memproses respons upload.';
+      }
+    };
+    xhr.onerror = () => {
+      if (txt) txt.textContent = '✕ Koneksi terputus saat mengunggah.';
+    };
+    const fd = new FormData();
+    fd.append('video', file);
+    xhr.send(fd);
+  }
+
+  function openStandbyPhotoModal() {
+    const sb = state.playoutStandby || {
+      enabled: false,
+      image_url: '/images/studio-live.jpg',
+      title: 'STANDBY — SIARAN SEGERA DIMULAI',
+      subtitle: 'TV Maluku Online • Televisi Terpercaya Maluku'
+    };
+
+    openCrudModal(
+      '🖼 Menu Standby Foto — Saat Gambar Siaran Belum Siap',
+      `
+      <div style="margin-bottom:12px;border-radius:10px;overflow:hidden;border:1px solid #cbd5e1;aspect-ratio:16/9;background:#0f172a;position:relative;">
+        <img id="sbPreviewImg" src="${esc(sb.image_url)}" alt="Preview Standby" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.src='/images/studio-live.jpg';" />
+        <div style="position:absolute;top:10px;left:10px;background:#d97706;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;">PREVIEW STANDBY FOTO</div>
+      </div>
+      <div class="form-group">
+        <label>Upload Foto Standby atau Tempel URL Foto</label>
+        <div class="upload-inline">
+          <input type="text" name="image_url" id="sbImageUrl" value="${esc(sb.image_url)}" required />
+          <label class="btn-outline btn-upload">Upload Foto<input type="file" accept="image/*" hidden data-upload-target="#sbImageUrl" /></label>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <button type="button" class="po-mini-btn" data-sb-preset="/images/studio-live.jpg">Studio Utama</button>
+          <button type="button" class="po-mini-btn" data-sb-preset="/images/news-banda.jpg">Banda Neira</button>
+          <button type="button" class="po-mini-btn" data-sb-preset="/images/news-pantai-liang.jpg">Pantai Liang</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Judul Tampilan Standby</label>
+        <input type="text" name="title" value="${esc(sb.title)}" required />
+      </div>
+      <div class="form-group">
+        <label>Keterangan Singkat</label>
+        <input type="text" name="subtitle" value="${esc(sb.subtitle)}" />
+      </div>
+      <label class="switch-label" style="margin:8px 0 12px;padding:10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;color:#92400e;font-weight:700;">
+        <input type="checkbox" name="enabled" id="sbEnabledChk" ${sb.enabled ? 'checked' : ''} />
+        <span>Aktifkan Mode Standby Foto sekarang (tampil di Halaman Utama, Live TV /live, &amp; Playout Out)</span>
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="submit" class="btn-primary">💾 Simpan &amp; Terapkan Standby Foto</button>
+      </div>
+    `,
+      async (fd) => {
+        const payload = {
+          enabled: $('#sbEnabledChk')?.checked || false,
+          image_url: fd.get('image_url') || '/images/studio-live.jpg',
+          title: fd.get('title') || 'STANDBY — SIARAN SEGERA DIMULAI',
+          subtitle: fd.get('subtitle') || 'TV Maluku Online'
+        };
+        const updated = await api('/api/admin/playout/standby', { method: 'PUT', body: JSON.stringify(payload) });
+        renderPlayout(updated);
+        showToast(payload.enabled ? 'Mode Standby Foto AKTIF di layar Website & Live TV!' : 'Mode Standby Foto dimatikan — kembali ke siaran normal.');
+        closeCrudModal();
+      }
+    );
+
+    const imgInput = $('#sbImageUrl');
+    const syncPreview = () => {
+      const p = $('#sbPreviewImg');
+      if (p && imgInput && imgInput.value.trim()) p.src = imgInput.value.trim();
+    };
+    imgInput?.addEventListener('input', syncPreview);
+    imgInput?.addEventListener('change', syncPreview);
+    // Also refresh preview after image upload sets #sbImageUrl value
+    const obsTimer = setInterval(() => {
+      if ($('#crudModal')?.hidden) { clearInterval(obsTimer); return; }
+      const p = $('#sbPreviewImg');
+      if (p && imgInput && imgInput.value && !p.src.endsWith(imgInput.value)) p.src = imgInput.value;
+    }, 500);
+    $$('[data-sb-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (imgInput) imgInput.value = btn.dataset.sbPreset;
+        syncPreview();
+      });
+    });
+  }
+
+  function openPlayoutInsertModal(afterItemId) {
+    const anchor = (state.playoutItems || []).find((x) => x.id === afterItemId);
+    const mediaOpts = (state.playoutMedia || [])
+      .map((m) => `<option value="${m.id}">${esc(m.title)} (${esc(m.media_type)} • ${fmtSec(m.duration_sec)})</option>`)
+      .join('');
+
+    openCrudModal(
+      '➕ Sisipkan File / Siaran Terkini di Sela Siaran',
+      `
+      <div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:8px 10px;font-size:12px;color:#0f766e;margin-bottom:10px;">
+        Posisi sisipan: <strong>Tepat setelah "${esc(anchor ? anchor.title : 'Baris Terpilih')}"</strong> (urutan rundown otomatis bergeser rapi)
+      </div>
+      <div class="form-group">
+        <label>Pilih Cepat dari Media Library (atau isi file baru di bawah)</label>
+        <select name="media_id" id="insMediaSelect">
+          <option value="">— Buat / Upload File Baru atau Siaran Terkini —</option>
+          ${mediaOpts}
+        </select>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button type="button" class="po-mini-btn" id="insPresetVmixBtn" style="background:#dc2626;color:#fff;border-color:#dc2626;">🔴 Isi Siaran Terkini (vMix Mobile HP)</button>
+        <button type="button" class="po-mini-btn" id="insPresetPhotoBtn">🖼 Isi Slot Foto / Banner Jeda</button>
+      </div>
+      <div class="form-group">
+        <label>Upload Video MP4 Langsung (Otomatis terisi)</label>
+        <input type="file" id="insVideoFile" accept="video/*,.mp4,.webm,.mov,.mkv" />
+        <div id="insUploadProg" style="display:none;margin-top:6px;">
+          <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+            <div id="insUploadBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
+          </div>
+          <small id="insUploadText" style="color:#0f766e;font-weight:600;">0%</small>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Judul Siaran / Program</label>
+        <input type="text" name="title" id="insTitle" placeholder="Contoh: BREAKING NEWS — Laporan Langsung Ambon" required />
+      </div>
+      <div class="form-grid">
+        <div class="form-group"><label>Nama File</label><input type="text" name="filename" id="insFilename" placeholder="siaran-terkini.mp4" /></div>
+        <div class="form-group"><label>Kategori</label><input type="text" name="category" id="insCategory" value="Siaran Terkini" /></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Tipe Media</label>
+          <select name="media_type" id="insMediaType">
+            <option value="mp4">Video MP4 / Upload</option>
+            <option value="camera">Siaran Terkini Kamera HP / vMix Mobile</option>
+            <option value="youtube">YouTube Video / Live</option>
+            <option value="hls">HLS Live (.m3u8)</option>
+            <option value="studio">Foto / Banner Studio (Standby Jeda)</option>
+          </select>
+        </div>
+        <div class="form-group"><label>Durasi Tayang (detik)</label><input type="number" name="duration_sec" id="insDuration" value="60" min="5" required /></div>
+      </div>
+      <div class="form-group">
+        <label>URL Video / Live Stream (kosongkan jika tipe Foto Studio)</label>
+        <input type="text" name="media_url" id="insMediaUrl" placeholder="/uploads/videos/... atau webrtc://vmix-hp atau YouTube URL" />
+      </div>
+      <div class="form-group">
+        <label>Foto / Thumbnail</label>
+        <div class="upload-inline">
+          <input type="text" name="thumbnail_url" id="insThumb" value="/images/studio-live.jpg" />
+          <label class="btn-outline btn-upload">Upload Foto<input type="file" accept="image/*" hidden data-upload-target="#insThumb" /></label>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;margin:8px 0 12px;">
+        <label class="switch-label"><input type="checkbox" id="insPlayNow" /> <span>🔴 Langsung Tayangkan ON AIR Sekarang (potong siaran saat ini)</span></label>
+        <label class="switch-label"><input type="checkbox" id="insSaveLib" checked /> <span>Simpan juga ke Media Library agar bisa dipakai lagi</span></label>
+      </div>
+      <button type="submit" class="btn-primary">➕ Sisipkan ke Rundown Channel 1</button>
+    `,
+      async (fd) => {
+        const payload = {
+          media_id: fd.get('media_id') ? Number(fd.get('media_id')) : null,
+          title: (fd.get('title') || '').trim(),
+          filename: (fd.get('filename') || fd.get('title') || 'sisipan.mp4').trim(),
+          category: (fd.get('category') || 'Siaran Terkini').trim(),
+          media_type: fd.get('media_type') || 'mp4',
+          media_url: (fd.get('media_url') || '').trim(),
+          thumbnail_url: (fd.get('thumbnail_url') || '/images/studio-live.jpg').trim(),
+          duration_sec: Number(fd.get('duration_sec') || 60),
+          after_item_id: afterItemId,
+          play_now: $('#insPlayNow')?.checked || false,
+          save_to_library: $('#insSaveLib')?.checked || false
+        };
+        await api('/api/admin/playout/items', { method: 'POST', body: JSON.stringify(payload) });
+        showToast(payload.play_now ? 'Siaran sisipan langsung ON AIR di Channel 1!' : 'File berhasil disisipkan di sela rundown Channel 1!');
+        closeCrudModal();
+        loadPlayout();
+      }
+    );
+
+    $('#insMediaSelect')?.addEventListener('change', (e) => {
+      const m = (state.playoutMedia || []).find((x) => x.id === Number(e.target.value));
+      if (!m) return;
+      $('#insTitle').value = m.title || '';
+      $('#insFilename').value = m.filename || '';
+      $('#insCategory').value = m.category || 'Program';
+      $('#insMediaType').value = m.media_type || 'mp4';
+      $('#insDuration').value = m.duration_sec || 60;
+      $('#insMediaUrl').value = m.media_url || '';
+      $('#insThumb').value = m.thumbnail_url || '/images/studio-live.jpg';
+    });
+
+    $('#insPresetVmixBtn')?.addEventListener('click', () => {
+      $('#insMediaSelect').value = '';
+      $('#insTitle').value = 'SIARAN TERKINI: Laporan Langsung Maluku';
+      $('#insFilename').value = 'LIVE_TERKINI_VMIX_MOBILE.live';
+      $('#insCategory').value = 'Siaran Terkini';
+      $('#insMediaType').value = 'camera';
+      $('#insDuration').value = 3600;
+      $('#insMediaUrl').value = 'webrtc://vmix-hp';
+      $('#insThumb').value = '/api/camera/snapshot.jpg?cam=vmix-hp';
+    });
+
+    $('#insPresetPhotoBtn')?.addEventListener('click', () => {
+      $('#insMediaSelect').value = '';
+      $('#insTitle').value = 'Jeda Siaran / Info TV Maluku Online';
+      $('#insFilename').value = 'BANNER_JEDA_STUDIO.jpg';
+      $('#insCategory').value = 'Standby / Jeda';
+      $('#insMediaType').value = 'studio';
+      $('#insDuration').value = 30;
+      $('#insMediaUrl').value = '';
+      $('#insThumb').value = (state.playoutStandby && state.playoutStandby.image_url) || '/images/studio-live.jpg';
+    });
+
+    $('#insVideoFile')?.addEventListener('change', () => {
+      const file = $('#insVideoFile').files?.[0];
+      if (!file) return;
+      uploadVideoWithProgress(file, '#insUploadProg', '#insUploadBar', '#insUploadText', (res) => {
+        $('#insMediaSelect').value = '';
+        $('#insMediaType').value = 'mp4';
+        $('#insMediaUrl').value = res.url;
+        $('#insFilename').value = res.filename || file.name;
+        if (!$('#insTitle').value.trim()) {
+          $('#insTitle').value = file.name.replace(/\.[^.]+$/, '');
+        }
+        showToast('Video berhasil diunggah & siap disisipkan!');
+      });
+    });
   }
 
   function openLiveTerkiniModal() {
@@ -1968,6 +2273,7 @@
   $('#poToggleLoop').addEventListener('click', () => sendPlayoutControl('toggle_loop'));
   $('#poToggleAutoLive')?.addEventListener('click', () => sendPlayoutControl('toggle_auto_live'));
   $('#poLiveTerkiniBtn')?.addEventListener('click', openLiveTerkiniModal);
+  $('#poStandbyBtn')?.addEventListener('click', openStandbyPhotoModal);
 
   $('#crudModalClose').addEventListener('click', closeCrudModal);
   $('#crudModal').addEventListener('click', (e) => {
