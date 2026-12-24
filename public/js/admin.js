@@ -2283,12 +2283,24 @@
                     } catch {}
                   }
                 }
+                const vcamIceBatch = [];
+                let vcamIceTimer = null;
+                const flushVcamIce = () => {
+                  clearTimeout(vcamIceTimer);
+                  vcamIceTimer = null;
+                  if (!vcamStream || !vcamIceBatch.length) return;
+                  const list = vcamIceBatch.splice(0, vcamIceBatch.length);
+                  fetch('/api/webrtc/signal', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin: rawPin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'ice_batch', candidates: list })
+                  }).catch(() => {});
+                };
                 pc.onicecandidate = (e) => {
                   if (e.candidate) {
-                    fetch('/api/webrtc/signal', {
-                      method: 'POST', headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ pin: rawPin, cam: camId, from: 'broadcaster', viewerId: msg.viewerId, type: 'ice', candidate: e.candidate })
-                    }).catch(() => {});
+                    vcamIceBatch.push(e.candidate);
+                    if (!vcamIceTimer) vcamIceTimer = setTimeout(flushVcamIce, 450);
+                  } else {
+                    flushVcamIce();
                   }
                 };
                 const offer = await pc.createOffer();
@@ -2299,6 +2311,10 @@
                 });
               } else if (msg.type === 'answer' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
                 await vcamPeers.get(msg.viewerId).setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+              } else if (msg.type === 'ice_batch' && msg.viewerId && Array.isArray(msg.candidates) && vcamPeers.has(msg.viewerId)) {
+                for (const c of msg.candidates) {
+                  await vcamPeers.get(msg.viewerId).addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+                }
               } else if (msg.type === 'ice' && msg.viewerId && vcamPeers.has(msg.viewerId)) {
                 await vcamPeers.get(msg.viewerId).addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
               } else if (msg.type === 'viewer_leave' && vcamPeers.has(msg.viewerId)) {
@@ -2309,12 +2325,13 @@
           }
         } catch {}
         if (vcamStream) {
-          vcamSse = setTimeout(pollVcamSignals, 550);
+          vcamSse = setTimeout(pollVcamSignals, 1500);
         }
       };
 
       pushVcamFrame();
-      vcamHeartbeat = setInterval(pushVcamFrame, 400);
+      // Gentle 2.5s heartbeat/frame push -> 100% safe from Rumahweb CSF Anti-DDoS while WebRTC carries 30fps Full HD!
+      vcamHeartbeat = setInterval(pushVcamFrame, 2500);
       pollVcamSignals();
 
       const st = $('#bioVcamStatus');

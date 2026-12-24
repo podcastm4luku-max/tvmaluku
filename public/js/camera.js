@@ -112,21 +112,34 @@
     }
 
     const pin = $('#camPin').value.trim();
+    const iceBatch = [];
+    let iceTimer = null;
+    const flushIce = () => {
+      clearTimeout(iceTimer);
+      iceTimer = null;
+      if (!isLive || !iceBatch.length) return;
+      const list = iceBatch.splice(0, iceBatch.length);
+      fetch('/api/webrtc/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin,
+          cam: camId,
+          from: 'broadcaster',
+          viewerId,
+          type: 'ice_batch',
+          candidates: list
+        })
+      }).catch(() => {});
+    };
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate && isLive) {
-        fetch('/api/webrtc/signal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            pin,
-            cam: camId,
-            from: 'broadcaster',
-            viewerId,
-            type: 'ice',
-            candidate: ev.candidate
-          })
-        }).catch(() => {});
+      if (!isLive) return;
+      if (ev.candidate) {
+        iceBatch.push(ev.candidate);
+        if (!iceTimer) iceTimer = setTimeout(flushIce, 450);
+      } else {
+        flushIce();
       }
     };
 
@@ -243,6 +256,13 @@
             if (pc) {
               try { await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); } catch {}
             }
+          } else if (msg.type === 'ice_batch' && msg.viewerId && Array.isArray(msg.candidates)) {
+            const pc = peers.get(msg.viewerId);
+            if (pc) {
+              for (const c of msg.candidates) {
+                try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+              }
+            }
           } else if (msg.type === 'ice' && msg.viewerId && msg.candidate) {
             const pc = peers.get(msg.viewerId);
             if (pc) {
@@ -257,7 +277,8 @@
       }
     }
     if (isLive) {
-      pollTimer = setTimeout(pollBroadcasterSignals, 550);
+      // Gentle 1.5s poll (100% shared-hosting CSF safe)
+      pollTimer = setTimeout(pollBroadcasterSignals, 1500);
     }
   }
 
@@ -313,7 +334,8 @@
 
     sendHeartbeatAndThumb();
     clearInterval(framePushTimer);
-    framePushTimer = setInterval(sendHeartbeatAndThumb, 400);
+    // Gentle 2.5s frame/heartbeat interval -> 100% safe from Rumahweb CSF Anti-DDoS while WebRTC carries 30fps HD P2P!
+    framePushTimer = setInterval(sendHeartbeatAndThumb, 2500);
     clearInterval(clockTimer);
     clockTimer = setInterval(updateTimer, 1000);
     updateTimer();

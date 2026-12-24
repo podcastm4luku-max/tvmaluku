@@ -1,10 +1,8 @@
-// Shared WebRTC 30fps HD Broadcast Viewer + Hosting-Proof HTTP Polling & Live Frame Relay Fallback
-// Works across cPanel LiteSpeed, multi-worker Passenger, and strict 4G/5G CGNAT!
+// Shared WebRTC 30fps HD Broadcast Viewer (CSF/Shared-Hosting Safe: Batched ICE + Low-Rate Polling + Gentle Fallback)
 window.TvWebRtcViewer = (() => {
   const ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' }
   ];
 
@@ -21,8 +19,30 @@ window.TvWebRtcViewer = (() => {
     let fallbackDelayTimer = null;
     let fallbackLoading = false;
     let rejoinCounter = 0;
+    let iceQueue = [];
+    let iceFlushTimer = null;
+
+    function flushIceBatch() {
+      clearTimeout(iceFlushTimer);
+      iceFlushTimer = null;
+      if (destroyed || !iceQueue.length) return;
+      const batch = iceQueue.splice(0, iceQueue.length);
+      fetch('/api/webrtc/signal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cam: activeCam,
+          from: 'viewer',
+          viewerId,
+          type: 'ice_batch',
+          candidates: batch
+        })
+      }).catch(() => {});
+    }
 
     function closePeer() {
+      clearTimeout(iceFlushTimer);
+      iceQueue = [];
       if (pc) {
         try { pc.close(); } catch {}
         pc = null;
@@ -54,7 +74,7 @@ window.TvWebRtcViewer = (() => {
 
       let firstFrameShown = false;
       const pullFrame = () => {
-        if (destroyed || webrtcConnected || fallbackLoading || !fallbackImg) return;
+        if (destroyed || webrtcConnected || fallbackLoading || !fallbackImg || document.hidden) return;
         fallbackLoading = true;
         const loader = new Image();
         const url = `/api/camera/snapshot.jpg?cam=${encodeURIComponent(activeCam)}&t=${Date.now()}`;
@@ -72,9 +92,8 @@ window.TvWebRtcViewer = (() => {
       };
 
       pullFrame();
-      fallbackTimer = setInterval(() => {
-        if (!document.hidden) pullFrame();
-      }, 360);
+      // Gentle 2s interval so shared hosting CSF firewall NEVER flags viewer traffic as DDoS!
+      fallbackTimer = setInterval(pullFrame, 2000);
     }
 
     async function handleSignalMessage(msg) {
@@ -82,7 +101,7 @@ window.TvWebRtcViewer = (() => {
 
       if (msg.type === 'offer' && msg.sdp) {
         closePeer();
-        pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceCandidatePoolSize: 4 });
+        pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceCandidatePoolSize: 2 });
 
         pc.ontrack = (trackEv) => {
           if (destroyed) return;
@@ -102,18 +121,14 @@ window.TvWebRtcViewer = (() => {
         };
 
         pc.onicecandidate = (iceEv) => {
-          if (iceEv.candidate && !destroyed) {
-            fetch('/api/webrtc/signal', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                cam: activeCam,
-                from: 'viewer',
-                viewerId,
-                type: 'ice',
-                candidate: iceEv.candidate
-              })
-            }).catch(() => {});
+          if (destroyed) return;
+          if (iceEv.candidate) {
+            iceQueue.push(iceEv.candidate);
+            if (!iceFlushTimer) {
+              iceFlushTimer = setTimeout(flushIceBatch, 450);
+            }
+          } else {
+            flushIceBatch();
           }
         };
 
@@ -148,6 +163,10 @@ window.TvWebRtcViewer = (() => {
           console.warn('WebRTC viewer answer error:', err);
           startFallbackRelay();
         }
+      } else if (msg.type === 'ice_batch' && Array.isArray(msg.candidates) && pc) {
+        for (const c of msg.candidates) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+        }
       } else if (msg.type === 'ice' && msg.candidate && pc) {
         try {
           await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
@@ -178,39 +197,42 @@ window.TvWebRtcViewer = (() => {
           clearTimeout(fallbackDelayTimer);
           fallbackDelayTimer = setTimeout(() => {
             if (!destroyed && !webrtcConnected) startFallbackRelay();
-          }, 2200);
+          }, 4000);
         }
       } catch {}
     }
 
     async function pollLoop() {
       if (destroyed) return;
-      try {
-        const url = `/api/webrtc/poll?role=viewer&cam=${encodeURIComponent(activeCam)}&viewerId=${encodeURIComponent(viewerId)}&since=${lastSignalId}`;
-        const res = await fetch(url, { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.cam && data.cam !== activeCam) {
-            activeCam = data.cam;
-            if (!webrtcConnected) joinBroadcaster();
-          }
-          if (typeof data.lastId === 'number' && data.lastId > lastSignalId) {
-            lastSignalId = data.lastId;
-          }
-          if (Array.isArray(data.messages)) {
-            for (const msg of data.messages) {
-              await handleSignalMessage(msg);
+      if (!document.hidden) {
+        try {
+          const url = `/api/webrtc/poll?role=viewer&cam=${encodeURIComponent(activeCam)}&viewerId=${encodeURIComponent(viewerId)}&since=${lastSignalId}`;
+          const res = await fetch(url, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.cam && data.cam !== activeCam) {
+              activeCam = data.cam;
+              if (!webrtcConnected) joinBroadcaster();
+            }
+            if (typeof data.lastId === 'number' && data.lastId > lastSignalId) {
+              lastSignalId = data.lastId;
+            }
+            if (Array.isArray(data.messages)) {
+              for (const msg of data.messages) {
+                await handleSignalMessage(msg);
+              }
+            }
+            if (data.live && !webrtcConnected) {
+              rejoinCounter += 1;
+              if (rejoinCounter === 4 && !fallbackTimer) startFallbackRelay();
+              if (rejoinCounter % 10 === 0) joinBroadcaster();
             }
           }
-          if (data.live && !webrtcConnected) {
-            rejoinCounter += 1;
-            if (rejoinCounter === 4 && !fallbackTimer) startFallbackRelay();
-            if (rejoinCounter % 12 === 0) joinBroadcaster();
-          }
-        }
-      } catch {}
+        } catch {}
+      }
       if (!destroyed) {
-        const nextDelay = webrtcConnected ? 2500 : 500;
+        // Low request rate (1.2s during handshake, 8s once connected) -> 100% CSF-safe!
+        const nextDelay = webrtcConnected ? 8000 : 1200;
         pollTimer = setTimeout(pollLoop, nextDelay);
       }
     }

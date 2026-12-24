@@ -2443,9 +2443,9 @@ app.get('/api/webrtc/events', (req, res) => {
   }
 });
 
-// 2. Relay SDP Offer / Answer / ICE Candidates between Broadcaster & Viewer (SQLite + SSE)
+// 2. Relay SDP Offer / Answer / ICE Candidates (single or batched) between Broadcaster & Viewer (SQLite + SSE)
 app.post('/api/webrtc/signal', (req, res) => {
-  const { cam, from, viewerId, type, sdp, candidate } = req.body || {};
+  const { cam, from, viewerId, type, sdp, candidate, candidates } = req.body || {};
   const ch = getOrCreateCamChannel(cam || 'main');
 
   if (from === 'broadcaster') {
@@ -2453,21 +2453,21 @@ app.post('/api/webrtc/signal', (req, res) => {
       return res.status(401).json({ error: 'PIN Studio tidak valid.' });
     }
     ch.lastHeartbeatAt = Date.now();
-    pushWebRtcSignal(ch.id, 'viewer', viewerId || '*', ch.id, type, { sdp, candidate });
+    pushWebRtcSignal(ch.id, 'viewer', viewerId || '*', ch.id, type, { sdp, candidate, candidates });
     // Also deliver to any local SSE viewer
     const vRes = ch.viewers.get(viewerId) || getOrCreateCamChannel('main').viewers.get(viewerId);
     if (vRes) {
-      sendSseEvent(vRes, { type, sdp, candidate, cam: ch.id });
+      sendSseEvent(vRes, { type, sdp, candidate, candidates, cam: ch.id });
     }
     return res.json({ ok: true });
   }
 
   // Signal from Viewer -> Active Broadcaster
   const targetCamId = resolveActiveCamIdForViewer(cam || 'main');
-  pushWebRtcSignal(targetCamId, 'broadcaster', '', viewerId || '', type, { sdp, candidate, viewerId });
+  pushWebRtcSignal(targetCamId, 'broadcaster', '', viewerId || '', type, { sdp, candidate, candidates, viewerId });
   const targetBc = getOrCreateCamChannel(targetCamId);
   if (targetBc.broadcasterSse) {
-    sendSseEvent(targetBc.broadcasterSse, { type, sdp, candidate, viewerId, cam: targetBc.id });
+    sendSseEvent(targetBc.broadcasterSse, { type, sdp, candidate, candidates, viewerId, cam: targetBc.id });
   }
   res.json({ ok: true });
 });
