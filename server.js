@@ -369,12 +369,16 @@ fs.mkdirSync(VIDEO_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(AUDIO_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(LIVE_HLS_DIR, { recursive: true });
 
-// Configure Multer for safe image uploads
+// Configure Multer for safe image uploads (up to 25MB, supports phone JPG/JPEG/PNG/WEBP/GIF/JFIF/AVIF)
+const ALLOWED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.jfif', '.bmp', '.avif'];
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  destination: (_req, _file, cb) => {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    cb(null, UPLOADS_DIR);
+  },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase() || '.jpg';
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext) ? ext : '.jpg';
+    const safeExt = ALLOWED_IMAGE_EXTS.includes(ext) ? (ext === '.jfif' ? '.jpg' : ext) : '.jpg';
     const unique = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     cb(null, `media-${unique}${safeExt}`);
   }
@@ -382,12 +386,16 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 8 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype && file.mimetype.startsWith('image/')) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (
+      (file.mimetype && (file.mimetype.startsWith('image/') || file.mimetype === 'application/octet-stream')) ||
+      ALLOWED_IMAGE_EXTS.includes(ext)
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('Hanya file gambar (JPG, PNG, WEBP, GIF) yang diizinkan.'));
+      cb(new Error('Hanya file gambar (JPG, JPEG, PNG, WEBP, GIF, JFIF, AVIF) yang diizinkan.'));
     }
   }
 });
@@ -1384,14 +1392,19 @@ app.post('/api/admin/analytics/reset', requireAdmin, requireSuperAdmin, (req, re
   }
 });
 
-// Image upload endpoint
-app.post('/api/admin/upload', requireAdmin, upload.single('image'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Tidak ada file gambar yang diunggah.' });
-  }
-  const url = `/uploads/${req.file.filename}`;
-  logActivity(req.admin, 'UPLOAD', 'media', `Mengunggah gambar ${req.file.filename}`);
-  res.json({ url, filename: req.file.filename });
+// Image upload endpoint (clean Multer error handling for large/phone photos)
+app.post('/api/admin/upload', requireAdmin, (req, res) => {
+  upload.single('image')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Gagal mengunggah file gambar.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Tidak ada file gambar yang diunggah.' });
+    }
+    const url = `/uploads/${req.file.filename}`;
+    logActivity(req.admin, 'UPLOAD', 'media', `Mengunggah gambar ${req.file.filename}`);
+    res.json({ url, filename: req.file.filename });
+  });
 });
 
 // Audio / Music upload endpoint for Standby Foto & Radio
@@ -3083,6 +3096,8 @@ app.post('/api/admin/news', requireAdmin, (req, res) => {
       content,
       image_url,
       image_caption,
+      video_url,
+      media_mode,
       author,
       access_level,
       status,
@@ -3104,6 +3119,8 @@ app.post('/api/admin/news', requireAdmin, (req, res) => {
 
     const validAccess = ['Free', 'Basic', 'Premium', 'Vip'].includes(access_level) ? access_level : 'Free';
     const validStatus = ['Published', 'Draft'].includes(status) ? status : 'Published';
+    const validMediaMode = media_mode === 'video' ? 'video' : 'photo';
+    const cleanVideoUrl = String(video_url || '').trim();
     const catVal = (category || 'Terkini').trim();
     const regVal = inferRegionFromCategory(catVal, region);
     const plainExcerpt = excerpt && excerpt.trim()
@@ -3115,10 +3132,10 @@ app.post('/api/admin/news', requireAdmin, (req, res) => {
 
     const result = db.prepare(`
       INSERT INTO news (
-        title, slug, category, region, excerpt, content, image_url, image_caption,
+        title, slug, category, region, excerpt, content, image_url, image_caption, video_url, media_mode,
         author, access_level, status, is_featured, published_at, expires_at, rundown_time
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       title.trim(),
       slug,
@@ -3128,6 +3145,8 @@ app.post('/api/admin/news', requireAdmin, (req, res) => {
       content || plainExcerpt || '',
       image_url || '/images/news-banda.jpg',
       String(image_caption || '').trim(),
+      cleanVideoUrl,
+      validMediaMode,
       (author || req.admin.full_name || 'Tim Redaksi TV Maluku Online').trim(),
       validAccess,
       validStatus,
@@ -3161,6 +3180,8 @@ app.put('/api/admin/news/:id', requireAdmin, (req, res) => {
       content,
       image_url,
       image_caption,
+      video_url,
+      media_mode,
       author,
       access_level,
       status,
@@ -3180,6 +3201,8 @@ app.put('/api/admin/news/:id', requireAdmin, (req, res) => {
 
     const validAccess = ['Free', 'Basic', 'Premium', 'Vip'].includes(access_level) ? access_level : (existing.access_level || 'Free');
     const validStatus = ['Published', 'Draft'].includes(status) ? status : (existing.status || 'Published');
+    const validMediaMode = ['photo', 'video'].includes(media_mode) ? media_mode : (existing.media_mode || 'photo');
+    const nextVideoUrl = video_url !== undefined ? String(video_url).trim() : (existing.video_url || '');
     const catVal = (category || existing.category).trim();
     const regVal = inferRegionFromCategory(catVal, region || existing.region);
     const nextContent = content !== undefined ? content : existing.content;
@@ -3193,7 +3216,7 @@ app.put('/api/admin/news/:id', requireAdmin, (req, res) => {
     db.prepare(`
       UPDATE news
       SET title = ?, slug = ?, category = ?, region = ?, excerpt = ?, content = ?,
-          image_url = ?, image_caption = ?, author = ?, access_level = ?, status = ?,
+          image_url = ?, image_caption = ?, video_url = ?, media_mode = ?, author = ?, access_level = ?, status = ?,
           is_featured = ?, published_at = ?, expires_at = ?, rundown_time = ?
       WHERE id = ?
     `).run(
@@ -3205,6 +3228,8 @@ app.put('/api/admin/news/:id', requireAdmin, (req, res) => {
       nextContent,
       image_url || existing.image_url,
       image_caption !== undefined ? String(image_caption).trim() : (existing.image_caption || ''),
+      nextVideoUrl,
+      validMediaMode,
       (author || existing.author).trim(),
       validAccess,
       validStatus,

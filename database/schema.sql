@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS news (
   content TEXT NOT NULL DEFAULT '',
   image_url TEXT NOT NULL DEFAULT '/images/news-banda.jpg',
   image_caption TEXT NOT NULL DEFAULT '',
+  video_url TEXT NOT NULL DEFAULT '',
+  media_mode TEXT NOT NULL DEFAULT 'photo',
   author TEXT NOT NULL DEFAULT 'Redaksi TV Maluku',
   access_level TEXT NOT NULL DEFAULT 'Free',
   status TEXT NOT NULL DEFAULT 'Published',

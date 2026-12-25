@@ -113,7 +113,9 @@ function migrateNewsEditorialColumns(db) {
     ['access_level', "TEXT NOT NULL DEFAULT 'Free'"],
     ['status', "TEXT NOT NULL DEFAULT 'Published'"],
     ['expires_at', "TEXT DEFAULT ''"],
-    ['rundown_time', "TEXT NOT NULL DEFAULT ''"]
+    ['rundown_time', "TEXT NOT NULL DEFAULT ''"],
+    ['video_url', "TEXT NOT NULL DEFAULT ''"],
+    ['media_mode', "TEXT NOT NULL DEFAULT 'photo'"]
   ];
   for (const [col, def] of additions) {
     if (!cols.includes(col)) {

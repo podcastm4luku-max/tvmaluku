@@ -1318,12 +1318,38 @@
           <div class="form-group">
             <label>Thumbnail Berita (Gambar Utama)</label>
             <div class="thumb-preview-box">
-              <img id="nfThumbPreview" src="${esc(item?.image_url || '/images/news-banda.jpg')}" alt="Preview Thumbnail" />
+              <img id="nfThumbPreview" src="${esc(item?.image_url || '/images/news-banda.jpg')}" alt="Preview Thumbnail" onerror="this.onerror=null;this.src='/images/news-banda.jpg';" />
             </div>
             <div class="upload-inline" style="margin-top:6px;">
               <input type="text" name="image_url" id="modalNewsImg" value="${esc(item?.image_url || '/images/news-banda.jpg')}" />
-              <label class="btn-outline btn-upload">Upload<input type="file" accept="image/*" hidden data-upload-target="#modalNewsImg" /></label>
+              <label class="btn-outline btn-upload" id="nfThumbUploadLbl">Upload<input type="file" id="nfThumbFileInput" accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.jfif,.avif" hidden /></label>
             </div>
+            <small id="nfThumbUploadStatus" class="field-help"></small>
+          </div>
+
+          <div class="form-group" style="padding:10px;border:1px solid #dbe4f0;border-radius:10px;background:#f8fafc;">
+            <label style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span>🎬 Kotak Video Berita (Pilihan Muat Video / Foto)</span>
+              <select name="media_mode" id="nfMediaMode" style="width:auto;padding:4px 8px;font-size:12px;">
+                <option value="photo" ${(item?.media_mode || 'photo') === 'photo' ? 'selected' : ''}>Tampilkan Foto</option>
+                <option value="video" ${item?.media_mode === 'video' ? 'selected' : ''}>Tampilkan Video</option>
+              </select>
+            </label>
+            <div id="nfVideoPreviewBox" style="margin-top:6px;border-radius:8px;overflow:hidden;background:#0f172a;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px;text-align:center;padding:8px;">
+              Pilih/upload Video MP4 atau tempel link YouTube di bawah untuk pratinjau video berita
+            </div>
+            <div class="upload-inline" style="margin-top:6px;">
+              <input type="text" name="video_url" id="nfVideoUrl" value="${esc(item?.video_url || '')}" placeholder="https://youtube.com/watch?v=... atau /uploads/videos/..." />
+              <label class="btn-outline btn-upload">Upload Video<input type="file" id="nfVideoFileInput" accept="video/*,.mp4,.webm,.mov,.mkv" hidden /></label>
+              <button type="button" class="po-mini-btn" id="nfVideoClearBtn" title="Hapus video">✕</button>
+            </div>
+            <div id="nfVideoProgWrap" style="display:none;margin-top:6px;">
+              <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                <div id="nfVideoProgBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
+              </div>
+              <small id="nfVideoProgText" style="color:#0f766e;font-weight:600;">0%</small>
+            </div>
+            <span class="field-help">Anda dapat memilih menampilkan <strong>Foto</strong> atau <strong>Video</strong> pada halaman artikel berita.</span>
           </div>
 
           <div class="form-group">
@@ -1437,13 +1463,73 @@
     imgInput?.addEventListener('input', () => {
       if (imgPreview && imgInput.value.trim()) imgPreview.src = imgInput.value.trim();
     });
-    // Also watch file upload updating #modalNewsImg value
-    const uploadInp = $('#crudModalForm input[data-upload-target="#modalNewsImg"]');
-    uploadInp?.addEventListener('change', () => {
-      setTimeout(() => {
-        if (imgPreview && imgInput?.value) imgPreview.src = imgInput.value;
-      }, 900);
+
+    // Dedicated instant-preview + reliable XHR image upload for Thumbnail Berita
+    const thumbFileEl = $('#nfThumbFileInput');
+    const thumbStatusEl = $('#nfThumbUploadStatus');
+    thumbFileEl?.addEventListener('change', async () => {
+      const file = thumbFileEl.files?.[0];
+      if (!file) return;
+      const localUrl = URL.createObjectURL(file);
+      if (imgPreview) imgPreview.src = localUrl;
+      if (thumbStatusEl) thumbStatusEl.textContent = `Mengunggah ${file.name}...`;
+      try {
+        const url = await uploadImageFile(file);
+        if (imgInput) imgInput.value = url;
+        if (imgPreview) imgPreview.src = `${url}?t=${Date.now()}`;
+        if (thumbStatusEl) thumbStatusEl.textContent = `✓ Berhasil diunggah: ${url}`;
+      } catch (err) {
+        if (thumbStatusEl) thumbStatusEl.textContent = `✕ Gagal upload: ${err.message}`;
+        showToast(err.message, true);
+      } finally {
+        URL.revokeObjectURL(localUrl);
+        thumbFileEl.value = '';
+      }
     });
+
+    // Video Berita preview + upload with % progress
+    const vidUrlEl = $('#nfVideoUrl');
+    const vidBoxEl = $('#nfVideoPreviewBox');
+    const vidModeEl = $('#nfMediaMode');
+    const extractNewsYt = (u) => {
+      const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : null;
+    };
+    const renderNewsVideoPreview = () => {
+      if (!vidBoxEl) return;
+      const u = (vidUrlEl?.value || '').trim();
+      if (!u) {
+        vidBoxEl.innerHTML = 'Pilih/upload Video MP4 atau tempel link YouTube di bawah untuk pratinjau video berita';
+        return;
+      }
+      const ytId = extractNewsYt(u);
+      if (ytId) {
+        vidBoxEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
+      } else {
+        vidBoxEl.innerHTML = `<video src="${esc(u)}" controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
+      }
+    };
+    vidUrlEl?.addEventListener('input', () => {
+      renderNewsVideoPreview();
+      if (vidUrlEl.value.trim() && vidModeEl) vidModeEl.value = 'video';
+    });
+    $('#nfVideoFileInput')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      uploadVideoWithProgress(file, '#nfVideoProgWrap', '#nfVideoProgBar', '#nfVideoProgText', (res) => {
+        if (vidUrlEl) vidUrlEl.value = res.url;
+        if (vidModeEl) vidModeEl.value = 'video';
+        renderNewsVideoPreview();
+        showToast('Video berita berhasil diunggah!');
+      });
+      e.target.value = '';
+    });
+    $('#nfVideoClearBtn')?.addEventListener('click', () => {
+      if (vidUrlEl) vidUrlEl.value = '';
+      if (vidModeEl) vidModeEl.value = 'photo';
+      renderNewsVideoPreview();
+    });
+    renderNewsVideoPreview();
 
     // Rich text toolbar commands
     $$('#crudModalForm [data-rte-cmd]').forEach((btn) => {
@@ -1991,9 +2077,15 @@
         try {
           const url = await uploadImageFile(file);
           const target = document.querySelector(input.dataset.uploadTarget);
-          if (target) target.value = url;
+          if (target) {
+            target.value = url;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+            target.dispatchEvent(new Event('change', { bubbles: true }));
+          }
         } catch (err) {
           showToast(err.message, true);
+        } finally {
+          input.value = '';
         }
       });
     });

@@ -991,6 +991,8 @@
     const hero = $('#live-section');
     const newsSec = $('#berita-section');
     if (reader) reader.hidden = true;
+    const arVid = $('#arVideoWrap');
+    if (arVid) { arVid.innerHTML = ''; arVid.hidden = true; }
     if (vodReader) {
       vodReader.hidden = true;
       const stage = $('#vodInlineStage');
@@ -1050,8 +1052,28 @@
         } catch {}
       };
 
-      $('#arHeroImg').src = article.image_url || '/images/news-banda.jpg';
-      $('#arHeroImg').alt = article.title;
+      const heroImgEl = $('#arHeroImg');
+      const vidWrapEl = $('#arVideoWrap');
+      const vidUrl = String(article.video_url || '').trim();
+      const showVideo = vidUrl && (article.media_mode === 'video' || !article.image_url);
+
+      if (showVideo && vidWrapEl) {
+        if (heroImgEl) heroImgEl.hidden = true;
+        const ytId = extractYoutubeId(vidUrl);
+        if (ytId) {
+          vidWrapEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
+        } else {
+          vidWrapEl.innerHTML = `<video src="${esc(vidUrl)}" poster="${esc(article.image_url || '/images/news-banda.jpg')}" controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
+        }
+        vidWrapEl.hidden = false;
+      } else {
+        if (vidWrapEl) { vidWrapEl.innerHTML = ''; vidWrapEl.hidden = true; }
+        if (heroImgEl) {
+          heroImgEl.hidden = false;
+          heroImgEl.src = article.image_url || '/images/news-banda.jpg';
+          heroImgEl.alt = article.title;
+        }
+      }
 
       const capEl = $('#arCaption');
       if (article.image_caption && article.image_caption.trim()) {
