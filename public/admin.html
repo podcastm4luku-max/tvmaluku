@@ -326,12 +326,17 @@
                   <span>Menambahkan untuk Channel 1</span>
                   <span class="po-up-arrow">⬆</span>
                 </div>
-                <button type="button" class="btn-primary btn-sm" id="addPlayoutMediaBtn">+ Upload Video / Tambah Klip</button>
+                <div class="btn-row" style="gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-danger btn-sm" id="poBulkDelSelectedBtn" disabled title="Hapus klip yang dicentang">🗑 Hapus Terpilih (0)</button>
+                  <button type="button" class="btn-outline btn-sm" id="poBulkDelAllBtn" style="border-color:#dc2626;color:#dc2626;" title="Hapus semua klip di daftar ini">🗑 Hapus Semua</button>
+                  <button type="button" class="btn-primary btn-sm" id="addPlayoutMediaBtn">+ Upload Video / Tambah Klip</button>
+                </div>
               </div>
               <div class="table-wrap">
                 <table class="data-table compact">
                   <thead>
                     <tr>
+                      <th style="width:36px;text-align:center;"><input type="checkbox" id="poMediaSelectAll" title="Pilih semua klip" style="cursor:pointer;width:16px;height:16px;" /></th>
                       <th>ID</th>
                       <th>Gambar</th>
                       <th>Nama File</th>

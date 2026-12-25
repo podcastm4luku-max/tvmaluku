@@ -2070,6 +2070,28 @@ app.post('/api/admin/playout/live-terkini', requireAdmin, (req, res) => {
   }
 });
 
+app.post('/api/admin/playout/media/bulk-delete', requireAdmin, (req, res) => {
+  try {
+    const deleteAll = Boolean(req.body?.all);
+    if (deleteAll) {
+      const info = db.prepare('DELETE FROM playout_media').run();
+      logActivity(req.admin, 'BULK_DELETE', 'playout_media', `Menghapus semua klip Media Library (${info.changes} klip)`);
+      return res.json({ ok: true, deletedCount: info.changes });
+    }
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids = [...new Set(rawIds.map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) {
+      return res.status(400).json({ error: 'Pilih minimal 1 klip untuk dihapus.' });
+    }
+    const placeholders = ids.map(() => '?').join(',');
+    const info = db.prepare(`DELETE FROM playout_media WHERE id IN (${placeholders})`).run(...ids);
+    logActivity(req.admin, 'BULK_DELETE', 'playout_media', `Menghapus ${info.changes} klip terpilih dari Media Library`);
+    res.json({ ok: true, deletedCount: info.changes, ids });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete('/api/admin/playout/media/:id', requireAdmin, (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);

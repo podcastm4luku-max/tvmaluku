@@ -102,6 +102,28 @@
 
   let playoutPollTimer = null;
   let cameraPollTimer = null;
+  const selectedPlayoutMediaIds = new Set();
+
+  function updatePlayoutMediaSelectionUi() {
+    const mediaList = state.playoutMedia || [];
+    const total = mediaList.length;
+    const count = selectedPlayoutMediaIds.size;
+    const selAll = $('#poMediaSelectAll');
+    const delSelBtn = $('#poBulkDelSelectedBtn');
+    const delAllBtn = $('#poBulkDelAllBtn');
+    if (selAll) {
+      selAll.checked = total > 0 && count === total;
+      selAll.indeterminate = count > 0 && count < total;
+      selAll.disabled = total === 0;
+    }
+    if (delSelBtn) {
+      delSelBtn.textContent = `🗑 Hapus Terpilih (${count})`;
+      delSelBtn.disabled = count === 0;
+    }
+    if (delAllBtn) {
+      delAllBtn.disabled = total === 0;
+    }
+  }
 
   function switchTab(tab) {
     $$('.sb-link').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -298,10 +320,19 @@
     );
 
     const mediaList = data.mediaLibrary || [];
-    $('#poMediaBinBody').innerHTML = mediaList
-      .map(
-        (m) => `
+    const validIds = new Set(mediaList.map((m) => m.id));
+    for (const sid of Array.from(selectedPlayoutMediaIds)) {
+      if (!validIds.has(sid)) selectedPlayoutMediaIds.delete(sid);
+    }
+
+    $('#poMediaBinBody').innerHTML = mediaList.length
+      ? mediaList
+          .map(
+            (m) => `
       <tr>
+        <td style="width:36px;text-align:center;">
+          <input type="checkbox" class="po-media-chk" data-po-chk="${m.id}" ${selectedPlayoutMediaIds.has(m.id) ? 'checked' : ''} style="cursor:pointer;width:16px;height:16px;" />
+        </td>
         <td>#${m.id}</td>
         <td><img class="po-thumb" src="${esc(m.thumbnail_url)}" alt="" /></td>
         <td><strong>${esc(m.filename)}</strong></td>
@@ -316,8 +347,19 @@
           </div>
         </td>
       </tr>`
-      )
-      .join('');
+          )
+          .join('')
+      : '<tr><td colspan="8" style="text-align:center;padding:20px;color:#64748b;">Belum ada klip di Media Library. Klik "+ Upload Video / Tambah Klip" untuk menambahkan.</td></tr>';
+
+    $$('.po-media-chk').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const mid = Number(chk.dataset.poChk);
+        if (chk.checked) selectedPlayoutMediaIds.add(mid);
+        else selectedPlayoutMediaIds.delete(mid);
+        updatePlayoutMediaSelectionUi();
+      });
+    });
+    updatePlayoutMediaSelectionUi();
 
     $$('[data-po-enqueue]').forEach((b) =>
       b.addEventListener('click', async () => {
@@ -2779,6 +2821,48 @@
   $('#addVodBtn').addEventListener('click', () => openVodForm(null));
   $('#addAdminBtn').addEventListener('click', () => openUserForm(null));
   $('#addPlayoutMediaBtn').addEventListener('click', openPlayoutMediaModal);
+  $('#poMediaSelectAll')?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    const mediaList = state.playoutMedia || [];
+    selectedPlayoutMediaIds.clear();
+    if (checked) {
+      mediaList.forEach((m) => selectedPlayoutMediaIds.add(m.id));
+    }
+    $$('.po-media-chk').forEach((chk) => { chk.checked = checked; });
+    updatePlayoutMediaSelectionUi();
+  });
+  $('#poBulkDelSelectedBtn')?.addEventListener('click', async () => {
+    const ids = Array.from(selectedPlayoutMediaIds);
+    if (!ids.length) return;
+    if (!confirm(`Hapus ${ids.length} klip terpilih dari "Menambahkan untuk Channel 1"?`)) return;
+    try {
+      const res = await api('/api/admin/playout/media/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids })
+      });
+      selectedPlayoutMediaIds.clear();
+      showToast(`Berhasil menghapus ${res.deletedCount || ids.length} klip terpilih!`);
+      loadPlayout();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  $('#poBulkDelAllBtn')?.addEventListener('click', async () => {
+    const total = (state.playoutMedia || []).length;
+    if (!total) return;
+    if (!confirm(`Yakin ingin menghapus SEMUA (${total}) klip di "Menambahkan untuk Channel 1"?`)) return;
+    try {
+      const res = await api('/api/admin/playout/media/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ all: true })
+      });
+      selectedPlayoutMediaIds.clear();
+      showToast(`Semua klip (${res.deletedCount || total}) berhasil dihapus!`);
+      loadPlayout();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
   $('#poCamAddBtn')?.addEventListener('click', () => pushCameraToPlayout(false));
   $('#poCamLiveNowBtn')?.addEventListener('click', () => pushCameraToPlayout(true));
   $('#poCamCopyBtn')?.addEventListener('click', async () => {
