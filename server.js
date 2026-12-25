@@ -522,15 +522,37 @@ app.get('/uploads/videos/:filename', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.setHeader('Content-Type', contentType);
 
+  if (req.method === 'HEAD') {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=86400',
+      'Content-Type': contentType
+    });
+    return res.end();
+  }
+
   if (range) {
     const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    // Cap chunk size to 2MB per range request so weak/unstable connections buffer smoothly without stalling
+    // Support both standard ranges (bytes=0-1000 / bytes=0-) and suffix ranges (bytes=-65536 for MP4 moov at EOF)
     const maxChunk = 2 * 1024 * 1024;
-    const requestedEnd = parts[1] ? parseInt(parts[1], 10) : Math.min(start + maxChunk - 1, fileSize - 1);
-    const end = Math.min(requestedEnd, fileSize - 1);
+    let start;
+    let end;
+    if (!parts[0] && parts[1]) {
+      const suffixLen = parseInt(parts[1], 10);
+      if (Number.isNaN(suffixLen) || suffixLen <= 0) {
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        return res.status(416).end();
+      }
+      start = Math.max(0, fileSize - suffixLen);
+      end = fileSize - 1;
+    } else {
+      start = parseInt(parts[0], 10);
+      const requestedEnd = parts[1] ? parseInt(parts[1], 10) : Math.min(start + maxChunk - 1, fileSize - 1);
+      end = Math.min(requestedEnd, fileSize - 1);
+    }
 
-    if (Number.isNaN(start) || start >= fileSize || start > end) {
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= fileSize || start > end) {
       res.setHeader('Content-Range', `bytes */${fileSize}`);
       return res.status(416).end();
     }

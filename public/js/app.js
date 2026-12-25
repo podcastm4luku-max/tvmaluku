@@ -1064,7 +1064,7 @@
         if (ytId) {
           vidWrapEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
         } else {
-          vidWrapEl.innerHTML = `<video src="${esc(vidUrl)}" poster="${esc(article.image_url || '/images/news-banda.jpg')}" controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
+          vidWrapEl.innerHTML = `<video src="${esc(vidUrl)}" poster="${esc(article.image_url || '/images/news-banda.jpg')}" controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
         }
         vidWrapEl.hidden = false;
       } else {
