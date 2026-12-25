@@ -421,57 +421,64 @@
     }
   }
 
-  function uploadVideoToBox(file, wrapSel, barSel, txtSel, onDone, onFail) {
+  function uploadVideoToBox(file, wrapSel, barSel, txtSel, onDone, onFail, opts = {}) {
     const wrap = $(wrapSel);
     const bar = $(barSel);
     const txt = $(txtSel);
-    const totalMb = (file.size / (1024 * 1024)).toFixed(1);
+    const origMb = (file.size / (1024 * 1024)).toFixed(1);
     if (wrap) wrap.style.display = 'block';
     if (bar) {
       bar.style.width = '2%';
-      bar.style.background = '#16a34a';
+      bar.style.background = '#2563eb';
     }
-    if (txt) txt.textContent = `Mengunggah ${file.name} — 0% (0.0 MB / ${totalMb} MB)`;
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/admin/upload-video', true);
-    xhr.withCredentials = true;
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable) {
-        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
-        const loadedMb = (ev.loaded / (1024 * 1024)).toFixed(1);
-        if (bar) bar.style.width = `${pct}%`;
-        if (txt) txt.textContent = `Mengunggah video: ${pct}% (${loadedMb} MB / ${totalMb} MB)`;
-      }
-    };
-    xhr.onload = () => {
-      try {
-        const data = JSON.parse(xhr.responseText || '{}');
-        if (xhr.status >= 200 && xhr.status < 300 && data.url) {
-          if (bar) bar.style.width = '100%';
-          if (txt) txt.textContent = `✓ Selesai 100% (${totalMb} MB) — ${data.filename || file.name}`;
-          if (onDone) onDone(data);
+    if (txt) txt.textContent = `⚡ Menyiapkan optimasi video (${origMb} MB)...`;
+
+    uploadVideoWithProgress(
+      file,
+      (pct, loaded, total, meta) => {
+        if (meta && meta.phase === 'compress') {
+          if (bar) {
+            bar.style.background = '#2563eb';
+            bar.style.width = `${Math.max(3, pct)}%`;
+          }
+          if (txt) txt.textContent = meta.label || `⚡ Mengecilkan video: ${pct}%`;
         } else {
-          if (bar) bar.style.background = '#dc2626';
-          if (txt) txt.textContent = `✕ Gagal (${xhr.status}): ${data.error || 'Upload video gagal'}`;
-          showToast(data.error || 'Gagal mengunggah video.', true);
-          if (onFail) onFail(data.error || 'Upload video gagal');
+          const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+          const totalMb = (total / (1024 * 1024)).toFixed(1);
+          const speedStr = meta?.speedMbps ? ` • ${meta.speedMbps}` : '';
+          const savedTag = meta?.savedNote ? `${meta.savedNote} • ` : '';
+          if (bar) {
+            bar.style.background = '#16a34a';
+            bar.style.width = `${Math.max(2, pct)}%`;
+          }
+          if (txt) txt.textContent = `${savedTag}Mengunggah: ${pct}% (${loadedMb} / ${totalMb} MB${speedStr})`;
         }
-      } catch {
+      },
+      opts
+    )
+      .then((data) => {
+        const finalMb = ((data.compressedSize || data.size || file.size) / (1024 * 1024)).toFixed(1);
+        const savedPct = data.compressed && data.originalSize
+          ? Math.max(1, Math.round((1 - data.compressedSize / data.originalSize) * 100))
+          : 0;
+        if (bar) {
+          bar.style.background = '#16a34a';
+          bar.style.width = '100%';
+        }
+        if (txt) {
+          txt.textContent = savedPct > 0
+            ? `✓ Selesai 100% — ${finalMb} MB (diperkecil ${savedPct}% dari ${origMb} MB • ${data.height || 720}p HD)`
+            : `✓ Selesai 100% (${finalMb} MB) — ${data.filename || file.name}`;
+        }
+        if (onDone) onDone(data);
+      })
+      .catch((err) => {
+        const msg = err?.message || 'Gagal mengunggah video.';
         if (bar) bar.style.background = '#dc2626';
-        if (txt) txt.textContent = `✕ Gagal memproses respons upload (HTTP ${xhr.status}).`;
-        showToast(`Gagal mengunggah video (HTTP ${xhr.status}).`, true);
-        if (onFail) onFail(`HTTP ${xhr.status}`);
-      }
-    };
-    xhr.onerror = () => {
-      if (bar) bar.style.background = '#dc2626';
-      if (txt) txt.textContent = '✕ Koneksi terputus saat mengunggah video.';
-      showToast('Koneksi terputus saat mengunggah video.', true);
-      if (onFail) onFail('Koneksi terputus');
-    };
-    const fd = new FormData();
-    fd.append('video', file);
-    xhr.send(fd);
+        if (txt) txt.textContent = `✕ Gagal: ${msg}`;
+        showToast(msg, true);
+        if (onFail) onFail(msg);
+      });
   }
 
   let sbInlineUserClosed = false;
@@ -813,23 +820,27 @@
     }
   }
 
-  function uploadVideoWithProgress(file, onProgress) {
+  function uploadVideoSingleXhr(file, onProgress, savedNote = '') {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      const startedAt = Date.now();
       xhr.open('POST', '/api/admin/upload-video', true);
       xhr.withCredentials = true;
 
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable && onProgress) {
-          const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
-          onProgress(pct, ev.loaded, ev.total);
+          const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+          const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+          const bps = ev.loaded / elapsedSec;
+          const speedMbps = bps >= 1024 * 1024 ? `${(bps / (1024 * 1024)).toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+          onProgress(pct, ev.loaded, ev.total, { phase: 'upload', speedMbps, savedNote });
         }
       };
 
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
-        if (xhr.status >= 200 && xhr.status < 300) {
+        if (xhr.status >= 200 && xhr.status < 300 && data.url) {
           resolve(data);
         } else {
           reject(new Error(data.error || `Gagal mengunggah video (HTTP ${xhr.status}).`));
@@ -843,6 +854,147 @@
       fd.append('video', file);
       xhr.send(fd);
     });
+  }
+
+  async function uploadVideoChunked(file, onProgress, savedNote = '') {
+    const CHUNK_SIZE = 1.5 * 1024 * 1024; // 1.5 MB per chunk (fast on LiteSpeed/cPanel, CSF-safe!)
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+    // For tiny files (<= 2 MB), 1 single request is already fastest
+    if (totalChunks <= 1) {
+      return uploadVideoSingleXhr(file, onProgress, savedNote);
+    }
+
+    const uploadId = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const startedAt = Date.now();
+    const chunkLoaded = new Array(totalChunks).fill(0);
+    let nextIdx = 0;
+    let fallbackToSingle = false;
+
+    const emitProgress = () => {
+      if (!onProgress) return;
+      const loaded = chunkLoaded.reduce((a, b) => a + b, 0);
+      const pct = Math.min(98, Math.round((loaded / file.size) * 100));
+      const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+      const bps = loaded / elapsedSec;
+      const speedMbps = bps >= 1024 * 1024 ? `${(bps / (1024 * 1024)).toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+      onProgress(pct, loaded, file.size, { phase: 'upload', speedMbps, savedNote });
+    };
+
+    const sendOneChunk = (idx) => new Promise((resolve, reject) => {
+      const start = idx * CHUNK_SIZE;
+      const end = Math.min(file.size, start + CHUNK_SIZE);
+      const slice = file.slice(start, end);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/admin/upload-video-chunk', true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-Upload-Id', uploadId);
+      xhr.setRequestHeader('X-Chunk-Index', String(idx));
+      xhr.setRequestHeader('X-Total-Chunks', String(totalChunks));
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          chunkLoaded[idx] = Math.min(slice.size, ev.loaded);
+          emitProgress();
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 404) {
+          const e = new Error('CHUNK_ENDPOINT_MISSING');
+          e.code = 404;
+          return reject(e);
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          chunkLoaded[idx] = slice.size;
+          emitProgress();
+          return resolve();
+        }
+        let data = {};
+        try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+        reject(new Error(data.error || `Gagal upload chunk #${idx + 1} (HTTP ${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error(`Koneksi terputus pada potongan #${idx + 1}`));
+      xhr.send(slice);
+    });
+
+    const sendWithRetry = async (idx) => {
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await sendOneChunk(idx);
+          return;
+        } catch (err) {
+          if (err.code === 404) throw err;
+          lastErr = err;
+          chunkLoaded[idx] = 0;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 700));
+        }
+      }
+      throw lastErr;
+    };
+
+    const worker = async () => {
+      while (true) {
+        if (fallbackToSingle) return;
+        const idx = nextIdx++;
+        if (idx >= totalChunks) return;
+        try {
+          await sendWithRetry(idx);
+        } catch (err) {
+          if (err.code === 404) {
+            fallbackToSingle = true;
+            return;
+          }
+          throw err;
+        }
+      }
+    };
+
+    // 2 concurrent chunk workers -> fast throughput while staying friendly to shared hosting firewall
+    await Promise.all([worker(), worker()]);
+
+    if (fallbackToSingle) {
+      return uploadVideoSingleXhr(file, onProgress, savedNote);
+    }
+
+    if (onProgress) {
+      onProgress(99, file.size, file.size, { phase: 'upload', speedMbps: 'Menyimpan...', savedNote });
+    }
+    const completeData = await api('/api/admin/upload-video-complete', {
+      method: 'POST',
+      body: JSON.stringify({ uploadId, totalChunks, filename: file.name })
+    });
+    return completeData;
+  }
+
+  async function uploadVideoWithProgress(file, onProgress, opts = {}) {
+    const preset = opts.preset || 'hd720';
+    let targetFile = file;
+    let compInfo = { compressed: false, originalSize: file.size, compressedSize: file.size, width: 0, height: 0 };
+
+    if (window.TVMalukuVideoCompressor && preset !== 'original') {
+      compInfo = await window.TVMalukuVideoCompressor.compressVideoFile(file, { preset }, (pct, label) => {
+        if (onProgress) onProgress(pct, 0, file.size, { phase: 'compress', label });
+      });
+      targetFile = compInfo.file || file;
+    }
+
+    let savedNote = '';
+    if (compInfo.compressed && compInfo.originalSize > 0) {
+      const oMb = (compInfo.originalSize / (1024 * 1024)).toFixed(1);
+      const cMb = (compInfo.compressedSize / (1024 * 1024)).toFixed(1);
+      const pctSaved = Math.max(1, Math.round((1 - compInfo.compressedSize / compInfo.originalSize) * 100));
+      savedNote = `✓ ${oMb}→${cMb} MB (-${pctSaved}%)`;
+    }
+
+    const res = await uploadVideoChunked(targetFile, onProgress, savedNote);
+    return {
+      ...res,
+      compressed: compInfo.compressed,
+      originalSize: compInfo.originalSize,
+      compressedSize: compInfo.compressedSize,
+      width: compInfo.width,
+      height: compInfo.height
+    };
   }
 
   function extractVideoMetaAndThumb(file) {
@@ -1012,12 +1164,19 @@
         });
 
         try {
-          const uploaded = await uploadVideoWithProgress(file, (pct, loaded, total) => {
-            const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
-            const tMb = (total / (1024 * 1024)).toFixed(1);
+          const uploaded = await uploadVideoWithProgress(file, (pct, loaded, total, meta) => {
             progBar.style.width = `${pct}%`;
-            statusEl.textContent = `Mengunggah ${file.name}... ${pct}% (${loadedMb} / ${tMb} MB)`;
-            if (submitBtn) submitBtn.textContent = `⏳ Mengunggah video... ${pct}%`;
+            if (meta && meta.phase === 'compress') {
+              statusEl.textContent = meta.label || `⚡ Mengecilkan video (720p HD): ${pct}%`;
+              if (submitBtn) submitBtn.textContent = `⚡ Optimasi video... ${pct}%`;
+            } else {
+              const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+              const tMb = (total / (1024 * 1024)).toFixed(1);
+              const sp = meta?.speedMbps ? ` • ${meta.speedMbps}` : '';
+              const sv = meta?.savedNote ? `${meta.savedNote} • ` : '';
+              statusEl.textContent = `${sv}Mengunggah... ${pct}% (${loadedMb} / ${tMb} MB${sp})`;
+              if (submitBtn) submitBtn.textContent = `⏳ Mengunggah video... ${pct}%`;
+            }
           });
 
           await metaPromise;
@@ -1025,7 +1184,10 @@
           $('#poClipType').value = 'mp4';
           progBar.style.width = '100%';
           statusEl.style.color = '#15803d';
-          statusEl.textContent = `✓ Video berhasil diunggah (${totalMb} MB) & siap disimpan ke database!`;
+          const finalMb = ((uploaded.compressedSize || uploaded.size || file.size) / (1024 * 1024)).toFixed(1);
+          statusEl.textContent = uploaded.compressed
+            ? `✓ Video berhasil diunggah (${finalMb} MB, diperkecil dari ${totalMb} MB • 720p HD) & siap disimpan!`
+            : `✓ Video berhasil diunggah (${finalMb} MB) & siap disimpan ke database!`;
           showToast('Video berhasil diunggah! Klik "Simpan Klip Playout".');
         } catch (err) {
           progBar.style.width = '0%';
@@ -1369,6 +1531,14 @@
 
               <!-- SUB-PILIHAN A: UPLOAD VIDEO TANPA URL -->
               <div id="nfVidUploadWrap" style="margin-top:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                  <small style="color:#475569;font-weight:700;font-size:11.5px;">⚡ Optimasi Upload:</small>
+                  <select id="nfVideoQuality" style="width:auto;padding:4px 8px;font-size:11.5px;border-radius:6px;">
+                    <option value="hd720" selected>Cepat &amp; Jernih (720p HD — Hemat 80%)</option>
+                    <option value="sd540">Super Cepat (540p Jernih — Hemat 90%)</option>
+                    <option value="original">Asli Tanpa Kompresi</option>
+                  </select>
+                </div>
                 <div style="display:flex;gap:6px;align-items:center;">
                   <label class="btn-outline btn-upload" style="flex:1;text-align:center;justify-content:center;padding:9px 12px;font-weight:700;">
                     📁 Pilih &amp; Upload Video (MP4 / WebM / MOV)
@@ -1734,7 +1904,8 @@
           }
           URL.revokeObjectURL(localVidUrl);
           renderNewsVideoPreview();
-        }
+        },
+        { preset: $('#nfVideoQuality')?.value || 'hd720' }
       );
       e.target.value = '';
     });
@@ -2039,21 +2210,33 @@
       });
 
       try {
-        const up = await uploadVideoWithProgress(file, (pct, loaded, total) => {
-          const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
-          const tMb = (total / (1024 * 1024)).toFixed(1);
+        const up = await uploadVideoWithProgress(file, (pct, loaded, total, meta) => {
           progPct.textContent = `${pct}%`;
           progBar.style.width = `${pct}%`;
-          progBytes.textContent = `${loadedMb} MB / ${tMb} MB (${pct}% selesai)`;
-          if (submitBtn) submitBtn.textContent = `⏳ Mengunggah Video... ${pct}%`;
+          if (meta && meta.phase === 'compress') {
+            progLbl.textContent = meta.label || `⚡ Mengecilkan video (720p HD): ${pct}%`;
+            progBytes.textContent = `Optimasi resolusi 720p HD agar upload cepat (${pct}%)`;
+            if (submitBtn) submitBtn.textContent = `⚡ Optimasi Video... ${pct}%`;
+          } else {
+            const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+            const tMb = (total / (1024 * 1024)).toFixed(1);
+            const sp = meta?.speedMbps ? ` • ${meta.speedMbps}` : '';
+            const sv = meta?.savedNote ? `${meta.savedNote} • ` : '';
+            progLbl.textContent = `Mengunggah: ${file.name}`;
+            progBytes.textContent = `${sv}${loadedMb} MB / ${tMb} MB (${pct}%${sp})`;
+            if (submitBtn) submitBtn.textContent = `⏳ Mengunggah Video... ${pct}%`;
+          }
         });
         await metaPromise;
         $('#modalVodUrl').value = up.url;
         progPct.textContent = '100%';
         progPct.classList.add('done');
         progBar.style.width = '100%';
+        const finalVodMb = ((up.compressedSize || up.size || file.size) / (1024 * 1024)).toFixed(1);
         progLbl.textContent = `✓ Upload Selesai: ${file.name}`;
-        progBytes.textContent = `${totalMb} MB / ${totalMb} MB • Siap disimpan!`;
+        progBytes.textContent = up.compressed
+          ? `${finalVodMb} MB (diperkecil dari ${totalMb} MB • 720p HD) • Siap disimpan!`
+          : `${finalVodMb} MB / ${finalVodMb} MB • Siap disimpan!`;
         st.textContent = `✓ Video tersimpan di server: ${up.url}`;
         renderVodAdminPreview();
         showToast('Upload video VOD 100% selesai!');

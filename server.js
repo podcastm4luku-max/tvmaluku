@@ -1468,6 +1468,125 @@ app.post('/api/admin/upload-video', requireAdmin, (req, res) => {
   });
 });
 
+// Fast Chunked Video Upload (bypasses shared-hosting large POST throttling & supports auto-retry)
+const VIDEO_CHUNK_TMP_DIR = path.join(os.tmpdir(), 'tv-maluku-video-chunks');
+const CHUNK_VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov', '.mkv', '.ogg', '.avi', '.mpeg', '.mpg']);
+
+function cleanupOldVideoChunks() {
+  try {
+    if (!fs.existsSync(VIDEO_CHUNK_TMP_DIR)) return;
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const entry of fs.readdirSync(VIDEO_CHUNK_TMP_DIR)) {
+      const full = path.join(VIDEO_CHUNK_TMP_DIR, entry);
+      try {
+        const st = fs.statSync(full);
+        if (st.mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+      } catch {}
+    }
+  } catch {}
+}
+
+app.post(
+  '/api/admin/upload-video-chunk',
+  requireAdmin,
+  express.raw({ type: 'application/octet-stream', limit: '5mb' }),
+  (req, res) => {
+    try {
+      const uploadId = String(req.headers['x-upload-id'] || '').trim();
+      const chunkIndex = parseInt(String(req.headers['x-chunk-index'] || ''), 10);
+      const totalChunks = parseInt(String(req.headers['x-total-chunks'] || ''), 10);
+
+      if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
+        return res.status(400).json({ error: 'ID upload tidak valid.' });
+      }
+      if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || chunkIndex < 0 || totalChunks < 1 || chunkIndex >= totalChunks || totalChunks > 2000) {
+        return res.status(400).json({ error: 'Indeks chunk video tidak valid.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Data chunk video kosong.' });
+      }
+
+      if (chunkIndex === 0) cleanupOldVideoChunks();
+      const dir = path.join(VIDEO_CHUNK_TMP_DIR, uploadId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${String(chunkIndex).padStart(6, '0')}.part`), req.body);
+
+      res.json({ ok: true, uploadId, chunkIndex, receivedBytes: req.body.length });
+    } catch (err) {
+      console.error('Upload video chunk error:', err);
+      res.status(500).json({ error: 'Gagal menyimpan potongan video.' });
+    }
+  }
+);
+
+app.post('/api/admin/upload-video-complete', requireAdmin, async (req, res) => {
+  const uploadId = String(req.body?.uploadId || '').trim();
+  const totalChunks = parseInt(String(req.body?.totalChunks || ''), 10);
+  const rawFilename = String(req.body?.filename || 'video.mp4').trim();
+
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
+    return res.status(400).json({ error: 'ID upload tidak valid.' });
+  }
+  if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 2000) {
+    return res.status(400).json({ error: 'Jumlah chunk tidak valid.' });
+  }
+
+  const dir = path.join(VIDEO_CHUNK_TMP_DIR, uploadId);
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const partPath = path.join(dir, `${String(i).padStart(6, '0')}.part`);
+      if (!fs.existsSync(partPath)) {
+        return res.status(400).json({ error: `Potongan video #${i + 1} belum diterima server.` });
+      }
+    }
+
+    const origExt = path.extname(rawFilename).toLowerCase();
+    const safeExt = CHUNK_VIDEO_EXTS.has(origExt) ? origExt : '.mp4';
+    const base = path.basename(rawFilename, path.extname(rawFilename))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 50) || 'video';
+    const storedName = `${base}-${Date.now()}${safeExt}`;
+    const outPath = path.join(VIDEO_UPLOADS_DIR, storedName);
+
+    fs.mkdirSync(VIDEO_UPLOADS_DIR, { recursive: true });
+    const ws = fs.createWriteStream(outPath);
+    let totalSize = 0;
+
+    for (let i = 0; i < totalChunks; i++) {
+      const partPath = path.join(dir, `${String(i).padStart(6, '0')}.part`);
+      await new Promise((resolve, reject) => {
+        const rs = fs.createReadStream(partPath);
+        rs.on('data', (buf) => { totalSize += buf.length; });
+        rs.on('error', reject);
+        ws.on('error', reject);
+        rs.on('end', resolve);
+        rs.pipe(ws, { end: false });
+      });
+    }
+    await new Promise((resolve, reject) => {
+      ws.on('error', reject);
+      ws.end(resolve);
+    });
+
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+
+    const url = `/uploads/videos/${storedName}`;
+    logActivity(req.admin, 'UPLOAD_VIDEO', 'playout_media', `Mengunggah video cepat ${rawFilename} (${(totalSize / (1024 * 1024)).toFixed(1)} MB)`);
+    res.json({
+      url,
+      filename: rawFilename || storedName,
+      storedName,
+      size: totalSize
+    });
+  } catch (err) {
+    console.error('Complete video upload error:', err);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    res.status(500).json({ error: 'Gagal menyusun file video di server.' });
+  }
+});
+
 // ============================================================
 // PLAYOUT CLIENT ADMIN API (Channel 1 Master Control & Clip Bin)
 // ============================================================
