@@ -425,17 +425,22 @@
     const wrap = $(wrapSel);
     const bar = $(barSel);
     const txt = $(txtSel);
+    const totalMb = (file.size / (1024 * 1024)).toFixed(1);
     if (wrap) wrap.style.display = 'block';
-    if (bar) bar.style.width = '5%';
-    if (txt) txt.textContent = `Mengunggah ${file.name}... 0%`;
+    if (bar) {
+      bar.style.width = '2%';
+      bar.style.background = '#16a34a';
+    }
+    if (txt) txt.textContent = `Mengunggah ${file.name} — 0% (0.0 MB / ${totalMb} MB)`;
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/admin/playout/upload-video', true);
+    xhr.open('POST', '/api/admin/upload-video', true);
     xhr.withCredentials = true;
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable) {
-        const pct = Math.round((ev.loaded / ev.total) * 100);
+        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+        const loadedMb = (ev.loaded / (1024 * 1024)).toFixed(1);
         if (bar) bar.style.width = `${pct}%`;
-        if (txt) txt.textContent = `Mengunggah ${file.name}... ${pct}%`;
+        if (txt) txt.textContent = `Mengunggah video: ${pct}% (${loadedMb} MB / ${totalMb} MB)`;
       }
     };
     xhr.onload = () => {
@@ -443,18 +448,23 @@
         const data = JSON.parse(xhr.responseText || '{}');
         if (xhr.status >= 200 && xhr.status < 300 && data.url) {
           if (bar) bar.style.width = '100%';
-          if (txt) txt.textContent = `✓ Selesai 100% — ${data.filename || file.name}`;
+          if (txt) txt.textContent = `✓ Selesai 100% (${totalMb} MB) — ${data.filename || file.name}`;
           onDone(data);
         } else {
-          if (txt) txt.textContent = `✕ Gagal: ${data.error || 'Upload error'}`;
+          if (bar) bar.style.background = '#dc2626';
+          if (txt) txt.textContent = `✕ Gagal (${xhr.status}): ${data.error || 'Upload video gagal'}`;
           showToast(data.error || 'Gagal mengunggah video.', true);
         }
       } catch {
-        if (txt) txt.textContent = '✕ Gagal memproses respons upload.';
+        if (bar) bar.style.background = '#dc2626';
+        if (txt) txt.textContent = `✕ Gagal memproses respons upload (HTTP ${xhr.status}).`;
+        showToast(`Gagal mengunggah video (HTTP ${xhr.status}).`, true);
       }
     };
     xhr.onerror = () => {
-      if (txt) txt.textContent = '✕ Koneksi terputus saat mengunggah.';
+      if (bar) bar.style.background = '#dc2626';
+      if (txt) txt.textContent = '✕ Koneksi terputus saat mengunggah video.';
+      showToast('Koneksi terputus saat mengunggah video.', true);
     };
     const fd = new FormData();
     fd.append('video', file);
@@ -1343,11 +1353,13 @@
               <label class="btn-outline btn-upload">Upload Video<input type="file" id="nfVideoFileInput" accept="video/*,.mp4,.webm,.mov,.mkv" hidden /></label>
               <button type="button" class="po-mini-btn" id="nfVideoClearBtn" title="Hapus video">✕</button>
             </div>
-            <div id="nfVideoProgWrap" style="display:none;margin-top:6px;">
-              <div style="height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+            <div id="nfVideoProgWrap" style="display:none;margin-top:8px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <small id="nfVideoProgText" style="color:#065f46;font-weight:700;font-size:12px;">Mengunggah video: 0%</small>
+              </div>
+              <div style="height:10px;background:#d1fae5;border-radius:99px;overflow:hidden;">
                 <div id="nfVideoProgBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
               </div>
-              <small id="nfVideoProgText" style="color:#0f766e;font-weight:600;">0%</small>
             </div>
             <span class="field-help">Anda dapat memilih menampilkan <strong>Foto</strong> atau <strong>Video</strong> pada halaman artikel berita.</span>
           </div>
@@ -1516,11 +1528,17 @@
     $('#nfVideoFileInput')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      // Show instant local video preview while uploading!
+      const localVidUrl = URL.createObjectURL(file);
+      if (vidBoxEl) {
+        vidBoxEl.innerHTML = `<video src="${localVidUrl}" controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
+      }
       uploadVideoWithProgress(file, '#nfVideoProgWrap', '#nfVideoProgBar', '#nfVideoProgText', (res) => {
+        URL.revokeObjectURL(localVidUrl);
         if (vidUrlEl) vidUrlEl.value = res.url;
         if (vidModeEl) vidModeEl.value = 'video';
         renderNewsVideoPreview();
-        showToast('Video berita berhasil diunggah!');
+        showToast('Video berita berhasil diunggah (100%)!');
       });
       e.target.value = '';
     });
