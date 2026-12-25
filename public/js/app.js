@@ -1060,7 +1060,7 @@
 
       if (showVideo && vidWrapEl) {
         if (heroImgEl) heroImgEl.hidden = true;
-        const ytId = extractYoutubeId(vidUrl);
+        const ytId = extractYouTubeId(vidUrl);
         if (ytId) {
           vidWrapEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
         } else {
