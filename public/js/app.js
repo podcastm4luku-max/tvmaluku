@@ -867,8 +867,9 @@
     const cards = state.news.slice(0, 7).map(
       (n) => `
       <article class="news-card" data-news-id="${n.id}">
-        <div class="news-thumb-wrap">
-          <img class="news-thumb" src="${esc(n.image_url)}" alt="${esc(n.title)}" loading="lazy" />
+        <div class="news-thumb-wrap" style="position:relative;">
+          <img class="news-thumb" src="${esc(n.image_url)}" alt="${esc(n.title)}" loading="lazy" onerror="this.onerror=null;this.src='/images/news-banda.jpg';" />
+          ${n.media_mode === 'video' && n.video_url ? '<span style="position:absolute;top:8px;left:8px;background:rgba(220,38,38,0.92);color:#fff;font-size:10px;font-weight:800;padding:3px 7px;border-radius:999px;letter-spacing:0.4px;">▶ VIDEO</span>' : ''}
         </div>
         <div class="news-card-body">
           <span class="news-cat ${getCategoryClass(n.category)}">${esc(n.category)}</span>
