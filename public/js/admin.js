@@ -45,11 +45,11 @@
     return data;
   }
 
-  async function uploadImageFile(file) {
+  async function uploadImageFile(file, silent = false) {
     const fd = new FormData();
     fd.append('image', file);
     const data = await api('/api/admin/upload', { method: 'POST', body: fd });
-    showToast('Gambar berhasil diunggah!');
+    if (!silent) showToast('Gambar berhasil diunggah!');
     return data.url;
   }
 
@@ -410,7 +410,7 @@
       editFileEl.addEventListener('change', () => {
         const file = editFileEl.files?.[0];
         if (!file) return;
-        uploadVideoWithProgress(file, '#poEditUploadProg', '#poEditUploadBar', '#poEditUploadText', (res) => {
+        uploadVideoToBox(file, '#poEditUploadProg', '#poEditUploadBar', '#poEditUploadText', (res) => {
           $('#poEditMediaUrl').value = res.url;
           const form = $('#crudModalForm');
           if (form?.media_type) form.media_type.value = 'mp4';
@@ -421,7 +421,7 @@
     }
   }
 
-  function uploadVideoWithProgress(file, wrapSel, barSel, txtSel, onDone) {
+  function uploadVideoToBox(file, wrapSel, barSel, txtSel, onDone, onFail) {
     const wrap = $(wrapSel);
     const bar = $(barSel);
     const txt = $(txtSel);
@@ -449,22 +449,25 @@
         if (xhr.status >= 200 && xhr.status < 300 && data.url) {
           if (bar) bar.style.width = '100%';
           if (txt) txt.textContent = `✓ Selesai 100% (${totalMb} MB) — ${data.filename || file.name}`;
-          onDone(data);
+          if (onDone) onDone(data);
         } else {
           if (bar) bar.style.background = '#dc2626';
           if (txt) txt.textContent = `✕ Gagal (${xhr.status}): ${data.error || 'Upload video gagal'}`;
           showToast(data.error || 'Gagal mengunggah video.', true);
+          if (onFail) onFail(data.error || 'Upload video gagal');
         }
       } catch {
         if (bar) bar.style.background = '#dc2626';
         if (txt) txt.textContent = `✕ Gagal memproses respons upload (HTTP ${xhr.status}).`;
         showToast(`Gagal mengunggah video (HTTP ${xhr.status}).`, true);
+        if (onFail) onFail(`HTTP ${xhr.status}`);
       }
     };
     xhr.onerror = () => {
       if (bar) bar.style.background = '#dc2626';
       if (txt) txt.textContent = '✕ Koneksi terputus saat mengunggah video.';
       showToast('Koneksi terputus saat mengunggah video.', true);
+      if (onFail) onFail('Koneksi terputus');
     };
     const fd = new FormData();
     fd.append('video', file);
@@ -712,7 +715,7 @@
     $('#insVideoFile')?.addEventListener('change', () => {
       const file = $('#insVideoFile').files?.[0];
       if (!file) return;
-      uploadVideoWithProgress(file, '#insUploadProg', '#insUploadBar', '#insUploadText', (res) => {
+      uploadVideoToBox(file, '#insUploadProg', '#insUploadBar', '#insUploadText', (res) => {
         $('#insMediaSelect').value = '';
         $('#insMediaType').value = 'mp4';
         $('#insMediaUrl').value = res.url;
@@ -1253,6 +1256,10 @@
     const curExp = item?.expires_at ? toDateTimeLocalValue(item.expires_at) : '';
     const initialContent = item?.content || '';
     let saveAndCreateAnother = false;
+    let isUploadingVideo = false;
+    let activeVideoSource = 'upload';
+    let uploadedVideoUrl = '';
+    let uploadedVideoName = '';
 
     const modalBox = $('#crudModal .modal-box');
     modalBox?.classList.add('modal-wide');
@@ -1347,23 +1354,49 @@
 
             <!-- PILIHAN 2: VIDEO BERITA -->
             <div id="nfVideoSection" hidden style="padding:10px;border:1px solid #dbe4f0;border-radius:10px;background:#f8fafc;">
+              <input type="hidden" name="video_url" id="nfVideoUrl" value="${esc(item?.video_url || '')}" />
+
+              <!-- 2 Pilihan Sumber Video: Upload Langsung (Tanpa URL) vs Link URL YouTube -->
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+                <button type="button" id="nfVidSrcUploadBtn" style="padding:7px 8px;border-radius:7px;font-weight:700;font-size:12px;cursor:pointer;border:1.5px solid #0b1836;background:#0b1836;color:#fff;">📁 Upload Video (Tanpa URL)</button>
+                <button type="button" id="nfVidSrcYoutubeBtn" style="padding:7px 8px;border-radius:7px;font-weight:700;font-size:12px;cursor:pointer;border:1.5px solid #cbd5e1;background:#fff;color:#334155;">▶ Link URL YouTube</button>
+              </div>
+
+              <!-- Kotak Preview Video (tampil otomatis setelah upload selesai / link YouTube ditempel) -->
               <div id="nfVideoPreviewBox" style="border-radius:8px;overflow:hidden;background:#0f172a;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px;text-align:center;padding:8px;">
-                Upload Video MP4 atau tempel link YouTube di bawah
+                Pilih file video MP4 untuk diunggah ke server
               </div>
-              <div class="upload-inline" style="margin-top:8px;">
-                <input type="text" name="video_url" id="nfVideoUrl" value="${esc(item?.video_url || '')}" placeholder="https://youtube.com/watch?v=... atau /uploads/videos/..." />
-                <label class="btn-outline btn-upload">Upload Video<input type="file" id="nfVideoFileInput" accept="video/*,.mp4,.webm,.mov,.mkv" hidden /></label>
-                <button type="button" class="po-mini-btn" id="nfVideoClearBtn" title="Hapus video">✕</button>
-              </div>
-              <div id="nfVideoProgWrap" style="display:none;margin-top:8px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-                  <small id="nfVideoProgText" style="color:#065f46;font-weight:700;font-size:12px;">Mengunggah video: 0%</small>
+
+              <!-- SUB-PILIHAN A: UPLOAD VIDEO TANPA URL -->
+              <div id="nfVidUploadWrap" style="margin-top:8px;">
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <label class="btn-outline btn-upload" style="flex:1;text-align:center;justify-content:center;padding:9px 12px;font-weight:700;">
+                    📁 Pilih &amp; Upload Video (MP4 / WebM / MOV)
+                    <input type="file" id="nfVideoFileInput" accept="video/*,.mp4,.webm,.mov,.mkv" hidden />
+                  </label>
+                  <button type="button" class="po-mini-btn" id="nfVideoClearBtn" title="Hapus video">✕</button>
                 </div>
-                <div style="height:10px;background:#d1fae5;border-radius:99px;overflow:hidden;">
-                  <div id="nfVideoProgBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
+                <div id="nfVideoProgWrap" style="display:none;margin-top:8px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                    <small id="nfVideoProgText" style="color:#065f46;font-weight:700;font-size:12px;">Mengunggah video: 0%</small>
+                  </div>
+                  <div style="height:10px;background:#d1fae5;border-radius:99px;overflow:hidden;">
+                    <div id="nfVideoProgBar" style="height:100%;width:0%;background:#16a34a;transition:width 0.15s;"></div>
+                  </div>
                 </div>
+                <div id="nfUploadedVidInfo" style="display:none;margin-top:6px;padding:7px 10px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;color:#166534;font-size:12px;font-weight:700;"></div>
               </div>
-              <span class="field-help">Hanya <strong>Video</strong> yang akan tampil di halaman berita website (thumbnail kartu berita otomatis diambil dari video).</span>
+
+              <!-- SUB-PILIHAN B: LINK URL YOUTUBE -->
+              <div id="nfVidYoutubeWrap" hidden style="margin-top:8px;">
+                <div class="upload-inline">
+                  <input type="text" id="nfYoutubeUrlInput" value="" placeholder="Tempel link YouTube: https://www.youtube.com/watch?v=..." />
+                  <button type="button" class="po-mini-btn" id="nfYoutubeClearBtn" title="Hapus link YouTube">✕</button>
+                </div>
+                <small class="field-help">Contoh: https://www.youtube.com/watch?v=... atau https://youtu.be/...</small>
+              </div>
+
+              <span class="field-help" style="display:block;margin-top:6px;">Hanya <strong>Video</strong> yang akan tampil di halaman berita website (thumbnail kartu berita otomatis diambil dari video).</span>
             </div>
           </div>
 
@@ -1423,10 +1456,26 @@
         if (payload.media_mode === 'photo') {
           payload.video_url = '';
         } else {
-          payload.video_url = (payload.video_url || '').trim();
-          if (!payload.video_url) {
-            showToast('Silakan Upload Video MP4 atau tempel URL YouTube terlebih dahulu (atau pilih mode Foto).', true);
+          if (isUploadingVideo) {
+            showToast('Tunggu upload video selesai 100% terlebih dahulu sebelum menyimpan.', true);
             return;
+          }
+          const chosenVidUrl = activeVideoSource === 'youtube'
+            ? ($('#nfYoutubeUrlInput')?.value || '').trim()
+            : (uploadedVideoUrl || ($('#nfVideoUrl')?.value || '')).trim();
+          payload.video_url = chosenVidUrl;
+          if (!payload.video_url) {
+            showToast(
+              activeVideoSource === 'youtube'
+                ? 'Silakan tempel link URL YouTube terlebih dahulu.'
+                : 'Silakan pilih & upload file video terlebih dahulu sampai selesai 100%.',
+              true
+            );
+            return;
+          }
+          const ytMatch = payload.video_url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+          if (ytMatch && (!payload.image_url || payload.image_url.startsWith('/images/'))) {
+            payload.image_url = `https://img.youtube.com/vi/${ytMatch[1]}/hqdefault.jpg`;
           }
         }
 
@@ -1512,7 +1561,7 @@
       }
     });
 
-    // Exclusive 2-mode toggle: Foto vs Video (only ONE active & displayed!)
+    // Exclusive 2-mode toggle: Foto vs Video, and inside Video: Upload (Tanpa URL) vs Link URL YouTube
     const vidUrlEl = $('#nfVideoUrl');
     const vidBoxEl = $('#nfVideoPreviewBox');
     const vidModeEl = $('#nfMediaMode');
@@ -1520,6 +1569,71 @@
     const videoSecEl = $('#nfVideoSection');
     const modePhotoBtn = $('#nfModePhotoBtn');
     const modeVideoBtn = $('#nfModeVideoBtn');
+    const vidSrcUploadBtn = $('#nfVidSrcUploadBtn');
+    const vidSrcYoutubeBtn = $('#nfVidSrcYoutubeBtn');
+    const vidUploadWrap = $('#nfVidUploadWrap');
+    const vidYoutubeWrap = $('#nfVidYoutubeWrap');
+    const ytInputEl = $('#nfYoutubeUrlInput');
+    const uploadedVidInfoEl = $('#nfUploadedVidInfo');
+    const submitBtnEl = $('#nfSubmitBtn');
+    const defaultSubmitLabel = submitBtnEl ? submitBtnEl.textContent : 'Simpan';
+
+    const extractNewsYt = (u) => {
+      const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : null;
+    };
+
+    const renderNewsVideoPreview = () => {
+      if (!vidBoxEl) return;
+      if (activeVideoSource === 'youtube') {
+        const u = (ytInputEl?.value || '').trim();
+        if (vidUrlEl) vidUrlEl.value = u;
+        if (!u) {
+          vidBoxEl.innerHTML = 'Tempel link URL YouTube di bawah untuk pratinjau video';
+          return;
+        }
+        const ytId = extractNewsYt(u);
+        if (ytId) {
+          vidBoxEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
+          if (imgInput && (!imgInput.value || imgInput.value.startsWith('/images/'))) {
+            imgInput.value = `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
+          }
+        } else {
+          vidBoxEl.innerHTML = `<div style="padding:12px;color:#fca5a5;font-size:12px;">Format link YouTube belum valid. Contoh: https://www.youtube.com/watch?v=...</div>`;
+        }
+      } else {
+        const u = uploadedVideoUrl.trim();
+        if (vidUrlEl) vidUrlEl.value = u;
+        if (!u) {
+          vidBoxEl.innerHTML = 'Pilih file video MP4 untuk diunggah ke server (tanpa perlu URL)';
+          if (uploadedVidInfoEl) uploadedVidInfoEl.style.display = 'none';
+          return;
+        }
+        vidBoxEl.innerHTML = `<video src="${esc(u)}" controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
+        if (uploadedVidInfoEl) {
+          uploadedVidInfoEl.style.display = 'block';
+          uploadedVidInfoEl.textContent = `✓ Video selesai diupload & siap dikirim: ${uploadedVideoName || u.split('/').pop()}`;
+        }
+      }
+    };
+
+    const applyVideoSourceUi = (src) => {
+      activeVideoSource = src === 'youtube' ? 'youtube' : 'upload';
+      const isYt = activeVideoSource === 'youtube';
+      if (vidUploadWrap) vidUploadWrap.hidden = isYt;
+      if (vidYoutubeWrap) vidYoutubeWrap.hidden = !isYt;
+      if (vidSrcUploadBtn) {
+        vidSrcUploadBtn.style.background = isYt ? '#fff' : '#0b1836';
+        vidSrcUploadBtn.style.color = isYt ? '#334155' : '#fff';
+        vidSrcUploadBtn.style.borderColor = isYt ? '#cbd5e1' : '#0b1836';
+      }
+      if (vidSrcYoutubeBtn) {
+        vidSrcYoutubeBtn.style.background = isYt ? '#dc2626' : '#fff';
+        vidSrcYoutubeBtn.style.color = isYt ? '#fff' : '#334155';
+        vidSrcYoutubeBtn.style.borderColor = isYt ? '#dc2626' : '#cbd5e1';
+      }
+      renderNewsVideoPreview();
+    };
 
     const applyMediaModeUi = (mode) => {
       const isVid = mode === 'video';
@@ -1536,42 +1650,39 @@
         modeVideoBtn.style.color = isVid ? '#fff' : '#334155';
         modeVideoBtn.style.borderColor = isVid ? '#dc2626' : '#cbd5e1';
       }
+      if (isVid) renderNewsVideoPreview();
     };
+
     modePhotoBtn?.addEventListener('click', () => applyMediaModeUi('photo'));
     modeVideoBtn?.addEventListener('click', () => applyMediaModeUi('video'));
+    vidSrcUploadBtn?.addEventListener('click', () => applyVideoSourceUi('upload'));
+    vidSrcYoutubeBtn?.addEventListener('click', () => applyVideoSourceUi('youtube'));
 
-    const extractNewsYt = (u) => {
-      const m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-      return m ? m[1] : null;
-    };
-    const renderNewsVideoPreview = () => {
-      if (!vidBoxEl) return;
-      const u = (vidUrlEl?.value || '').trim();
-      if (!u) {
-        vidBoxEl.innerHTML = 'Upload Video MP4 atau tempel link YouTube di bawah';
-        return;
-      }
-      const ytId = extractNewsYt(u);
-      if (ytId) {
-        vidBoxEl.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?rel=0" style="width:100%;height:100%;border:0;" allowfullscreen></iframe>`;
-        if (imgInput && (!imgInput.value || imgInput.value.startsWith('/images/'))) {
-          imgInput.value = `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
-        }
-      } else {
-        vidBoxEl.innerHTML = `<video src="${esc(u)}" controls playsinline style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
-      }
-    };
-    vidUrlEl?.addEventListener('input', () => {
+    ytInputEl?.addEventListener('input', () => {
+      activeVideoSource = 'youtube';
       renderNewsVideoPreview();
     });
+    $('#nfYoutubeClearBtn')?.addEventListener('click', () => {
+      if (ytInputEl) ytInputEl.value = '';
+      renderNewsVideoPreview();
+    });
+
     $('#nfVideoFileInput')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
       applyMediaModeUi('video');
+      applyVideoSourceUi('upload');
+      isUploadingVideo = true;
+      if (submitBtnEl) {
+        submitBtnEl.disabled = true;
+        submitBtnEl.textContent = 'Mengunggah Video...';
+      }
+      if (uploadedVidInfoEl) uploadedVidInfoEl.style.display = 'none';
+
       const localVidUrl = URL.createObjectURL(file);
       if (vidBoxEl) {
         vidBoxEl.innerHTML = `<video id="nfLocalPreviewVid" src="${localVidUrl}" controls playsinline muted style="width:100%;height:100%;object-fit:contain;background:#000;"></video>`;
-        // Auto-capture crisp poster thumbnail from video frame so homepage news card also looks great!
+        // Auto-capture crisp poster thumbnail from video frame silently for homepage news card
         const lv = $('#nfLocalPreviewVid');
         if (lv) {
           lv.addEventListener('loadeddata', () => {
@@ -1586,7 +1697,7 @@
               cv.toBlob(async (blob) => {
                 if (!blob) return;
                 try {
-                  const thumbUrl = await uploadImageFile(new File([blob], 'video-thumb.jpg', { type: 'image/jpeg' }));
+                  const thumbUrl = await uploadImageFile(new File([blob], 'video-thumb.jpg', { type: 'image/jpeg' }), true);
                   if (imgInput) imgInput.value = thumbUrl;
                   if (imgPreview) imgPreview.src = thumbUrl;
                 } catch {}
@@ -1595,21 +1706,63 @@
           }, { once: true });
         }
       }
-      uploadVideoWithProgress(file, '#nfVideoProgWrap', '#nfVideoProgBar', '#nfVideoProgText', (res) => {
-        URL.revokeObjectURL(localVidUrl);
-        if (vidUrlEl) vidUrlEl.value = res.url;
-        applyMediaModeUi('video');
-        renderNewsVideoPreview();
-        showToast('Video berita berhasil diunggah (100%)!');
-      });
+
+      uploadVideoToBox(
+        file,
+        '#nfVideoProgWrap',
+        '#nfVideoProgBar',
+        '#nfVideoProgText',
+        (res) => {
+          isUploadingVideo = false;
+          if (submitBtnEl) {
+            submitBtnEl.disabled = false;
+            submitBtnEl.textContent = defaultSubmitLabel;
+          }
+          URL.revokeObjectURL(localVidUrl);
+          uploadedVideoUrl = res.url;
+          uploadedVideoName = res.filename || file.name;
+          if (vidUrlEl) vidUrlEl.value = res.url;
+          applyMediaModeUi('video');
+          applyVideoSourceUi('upload');
+          showToast('Video selesai diupload (100%) & tampil siap dikirim!');
+        },
+        () => {
+          isUploadingVideo = false;
+          if (submitBtnEl) {
+            submitBtnEl.disabled = false;
+            submitBtnEl.textContent = defaultSubmitLabel;
+          }
+          URL.revokeObjectURL(localVidUrl);
+          renderNewsVideoPreview();
+        }
+      );
       e.target.value = '';
     });
+
     $('#nfVideoClearBtn')?.addEventListener('click', () => {
+      uploadedVideoUrl = '';
+      uploadedVideoName = '';
       if (vidUrlEl) vidUrlEl.value = '';
+      const progWrap = $('#nfVideoProgWrap');
+      if (progWrap) progWrap.style.display = 'none';
+      if (uploadedVidInfoEl) uploadedVidInfoEl.style.display = 'none';
       renderNewsVideoPreview();
     });
-    applyMediaModeUi((item?.media_mode === 'video' && item?.video_url) ? 'video' : 'photo');
-    renderNewsVideoPreview();
+
+    // Initialize existing item's video state (YouTube vs Uploaded MP4)
+    const initVidUrl = String(item?.video_url || '').trim();
+    if (initVidUrl) {
+      if (extractNewsYt(initVidUrl)) {
+        if (ytInputEl) ytInputEl.value = initVidUrl;
+        activeVideoSource = 'youtube';
+      } else {
+        uploadedVideoUrl = initVidUrl;
+        uploadedVideoName = initVidUrl.split('/').pop();
+        activeVideoSource = 'upload';
+      }
+    }
+    applyVideoSourceUi(activeVideoSource);
+    applyMediaModeUi((item?.media_mode === 'video' && initVidUrl) ? 'video' : 'photo');
 
     // Rich text toolbar commands
     $$('#crudModalForm [data-rte-cmd]').forEach((btn) => {
